@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sift · Unduhan TikTok</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f7f2;color:#182e2c;font:16px/1.5 system-ui,sans-serif}
+header,main{width:min(780px,91%);margin:auto}
+header,.brand,form,.row{display:flex;align-items:center;gap:12px}
+header{padding:32px 0;border-bottom:1px solid #d9dfd9;justify-content:space-between}
+.brand{font-weight:800;font-size:26px;letter-spacing:-1px}
+small{color:#506561;font-size:14px}
+h1{font-size:clamp(36px,6vw,58px);line-height:1.1;letter-spacing:-.055em;margin:80px 0 30px}
+form{background:white;padding:12px;border:1px solid #cdd7d1;border-radius:18px;box-shadow:0 6px 18px #16372e08;flex-wrap:wrap}
+input,button,select{font:inherit;padding:14px;border-radius:10px;border:0;color:inherit;background:white}
+input{flex:1;min-width:180px}
+select{background:#f0f4ef}
+button{cursor:pointer;background:#006454;color:white;font-weight:650;padding-inline:24px}
+button:hover{background:#00483d}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #de8327}
+p{margin:14px 0 54px;color:#506561;font-size:14px}
+h2{font-size:19px;margin-bottom:12px}
+.row{padding:20px 0;border-top:1px solid #d9dfd9;overflow-wrap:anywhere}
+.row div{min-width:0}
+.row strong,.row small{display:block}
+.bad{color:#9e3025}
+@media(max-width:600px){input{flex-basis:100%}select,button{flex:1}h1{margin-top:48px}}
+</style>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#006454"/><path d="M8 10H26 M11 17H23 M15 24H19" fill="none" stroke="#c3f7bb" stroke-width="3.5" stroke-linecap="round"/></svg>Sift</div><small>● &nbsp; Mode lokal</small></header>
+<main>
+<h1>Unduh dari TikTok</h1>
+<form>
+<input required maxlength="2048" autocomplete="off" placeholder="Tempel tautan video TikTok" aria-label="Tautan video TikTok">
+<select aria-label="Format"><option value="mp4">MP4</option><option value="hd">MP4 HD</option><option value="wm">MP4 + watermark</option><option value="mp3">MP3</option></select>
+<button>Unduh ↓</button>
+</form>
+<p>Gunakan hanya untuk konten milikmu atau yang diizinkan kreatornya.</p>
+<h2>Hasil sesi ini</h2>
+<section aria-live="polite"><small class="row" id="empty">Belum ada unduhan.</small></section>
+</main>
+<script>
+const form=document.querySelector('form'), list=document.querySelector('section');
+let active=0;
+form.onsubmit=async event=>{
+  event.preventDefault();
+  if(active>=2)return;
+  const [input,select,button]=form.elements;
+  const url=input.value.trim(),mode=select.value;
+  document.querySelector('#empty')?.remove();
+  const row=document.createElement('div'),box=document.createElement('div');
+  const title=document.createElement('strong'),info=document.createElement('small');
+  row.className='row';row.append(box);box.append(title,info);list.prepend(row);
+  title.textContent='Memproses '+select.selectedOptions[0].text;
+  info.textContent=url;button.disabled=++active>=2;
+  try {
+    const response=await fetch('/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,mode})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.message);
+    title.textContent=(result.dry_run?'Pratinjau':'Tersimpan')+' · @'+result.author+' · '+result.format.toUpperCase()+(result.bytes?' · '+(result.bytes/1e6).toFixed(2)+' MB':'');
+    info.textContent=result.path;
+    if(input.value.trim()===url)input.value='';
+  } catch(error){
+    title.textContent='Unduhan gagal';title.className='bad';info.textContent=error.message;
+  } finally {active--;button.disabled=false}
+};
+</script>
+</html>
