@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sift-tkdl"
+version = "1.0.0"
+description = "Sift - pengunduh lokal video dan audio TikTok"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["requests>=2.32", "beautifulsoup4>=4.12"]
+
+[project.optional-dependencies]
+audio = ["imageio-ffmpeg>=0.6"]
+test = ["pytest>=8", "ruff>=0.10"]
+
+[project.scripts]
+tkdl = "tkdl.cli:main"
+sift = "tkdl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tkdl*"]
+
+[tool.setuptools.package-data]
+tkdl = ["*.html"]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not live'"
+markers = ["live: akses provider sungguhan"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+[tool.ruff.lint]
+select = ["E4","E7","E9","F","I"]
+
