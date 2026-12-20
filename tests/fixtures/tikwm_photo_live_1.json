@@ -1,0 +1,17 @@
+{
+  "code": 0,
+  "data": {
+    "id": "123",
+    "title": "Photo album",
+    "author": {
+      "unique_id": "demo"
+    },
+    "images": [
+      "https://example.org/photo-1",
+      "https://example.org/photo-2"
+    ],
+    "music": "https://example.org/audio",
+    "duration": 0,
+    "cover": "https://example.org/cover"
+  }
+}

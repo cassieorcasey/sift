@@ -1,5 +1,5 @@
 from ..http import request
-from ..models import MediaMeta, ProviderError, Variant
+from ..models import MediaMeta, Photo, ProviderError, Variant
 from .base import Provider, failure, media_url
 
 BASE = "https://www.tikwm.com"
@@ -12,26 +12,41 @@ def parse(payload):
         raise failure(payload.get("msg", ""))
     try:
         data = payload["data"]
-        if data.get("images"):
-            raise ProviderError("E_INPUT", "Slideshow tidak didukung.")
-        variants = []
-        for key, kind in (("play", "mp4_nowm"), ("hdplay", "mp4_hd"), ("wmplay", "mp4_wm")):
-            url = media_url(data.get(key), BASE)
-            if url and not (key == "hdplay" and variants and variants[0].url == url):
-                variants.append(Variant(kind, url))
+        variants, photos = [], []
+        images = data.get("images")
+        if images is not None and not isinstance(images, list):
+            raise ValueError()
+        if images:
+            for index, image in enumerate(images, 1):
+                url = media_url(image, BASE)
+                if not url:
+                    raise ValueError()
+                photos.append(Photo(index, url))
+        else:
+            for key, kind in (("play", "mp4_nowm"), ("hdplay", "mp4_hd"), ("wmplay", "mp4_wm")):
+                url = media_url(data.get(key), BASE)
+                if url and not (key == "hdplay" and variants and variants[0].url == url):
+                    variants.append(Variant(kind, url))
         video_id = str(data["id"])
         author = data["author"]["unique_id"]
-        if not variants or not video_id.isdecimal() or not isinstance(author, str) or not author:
+        if (
+            (not variants and not photos)
+            or not video_id.isdecimal()
+            or not isinstance(author, str)
+            or not author
+        ):
             raise ValueError()
         return MediaMeta(
             video_id,
             str(data.get("title") or ""),
             author,
-            int(data["duration"]),
+            int(data["duration"]) if data.get("duration") is not None else None,
             media_url(data.get("cover"), BASE),
             variants,
             media_url(data.get("music"), BASE),
             "tikwm",
+            "photo" if photos else "video",
+            photos,
         )
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError) as e:
         raise ProviderError("E_PROVIDER", "Metadata TikWM tidak lengkap.") from e

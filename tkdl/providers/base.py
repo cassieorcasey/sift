@@ -21,6 +21,10 @@ def media_url(value, base):
 def failure(message):
     msg = str(message)[:200]
     for code, terms in [
+        (
+            "E_UNSUPPORTED_MEDIA",
+            ("unsupported media", "photo not supported", "slideshow not supported"),
+        ),
         ("E_PRIVATE", ("private", "deleted", "removed")),
         ("E_GEO", ("region", "country", "geo-block")),
         ("E_NOT_FOUND", ("not found", "does not exist", "couldn't find")),

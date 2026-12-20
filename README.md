@@ -1,6 +1,6 @@
-# Sift · Basalt 1.0
+# Sift · Basalt 1.1.0
 
-Simpan satu video TikTok publik sebagai MP4 atau MP3. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal. Nama perintah `sift` dan `tkdl` setara.
+Simpan foto, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal. Nama perintah `sift` dan `tkdl` setara.
 
 ## Mulai di Windows
 
@@ -14,7 +14,7 @@ python -m venv .venv
 
 Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. File tersimpan di `~/Downloads/tkdl`. Daftar hasil berlaku selama halaman terbuka. Server hanya menerima koneksi lokal dan memproses maksimal dua unduhan bersamaan. Tekan Ctrl+C untuk berhenti.
 
-Jika memakai pipx, jalankan `pipx install ".[audio]"`. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
+Jika memakai pipx, jalankan `pipx install ".[audio]"`. Pillow terpasang otomatis untuk verifikasi foto JPEG, PNG dan WebP. Mode Best memerlukan ffprobe dari distribusi FFmpeg penuh. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
 
 ## Terminal
 
@@ -22,9 +22,14 @@ Contoh berikut memakai virtual environment yang sudah terpasang.
 
 ```powershell
 $url = 'https://www.tiktok.com/@nama/video/1234567890123456789' # ganti dengan URL asli
+$photoUrl = 'https://www.tiktok.com/@nama/photo/1234567890123456789' # ganti dengan URL asli
 .\.venv\Scripts\sift $url --dry-run --json
 .\.venv\Scripts\sift $url --hd --save-meta
+.\.venv\Scripts\sift $url --quality best --json
 .\.venv\Scripts\sift $url -f mp3 --title -o .\audio
+.\.venv\Scripts\sift $photoUrl
+.\.venv\Scripts\sift $photoUrl -f photo --photo-output zip --with-audio --save-meta
+.\.venv\Scripts\sift $photoUrl -f mp3
 .\.venv\Scripts\tkdl $url --provider tiktokio --no-cache
 ```
 
@@ -32,16 +37,28 @@ URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t
 
 | Opsi | Fungsi |
 | --- | --- |
-| `-f`, `--format mp4\|mp3` | MP4 secara default. MP3 memakai audio langsung jika ada, atau mengekstrak trek video. FFmpeg mengodekan MP3 pada 192 kbps. |
-| `--hd`, `--wm` | Utamakan HD jika tersedia. Watermark mendapat prioritas jika keduanya dipilih. Secara default Sift memilih varian tanpa watermark dari provider. |
+| `-f`, `--format auto\|mp4\|mp3\|photo` | Auto mengenali jenis postingan. MP3 memakai audio langsung atau mengekstrak trek video. FFmpeg mengodekan MP3 pada 192 kbps. |
+| `--quality standard\|hd\|best`, `--hd` | Standard default. HD mengutamakan video terverifikasi dengan sisi terpendek ≥ 720 piksel. Best membandingkan sumber yang dapat diakses dari provider aktif. `--hd` setara dengan `--quality hd`. |
+| `--wm` | Filter varian dengan watermark. Default memilih varian tanpa watermark yang tersedia pada provider. |
+| `--photo-output folder\|zip`, `--with-audio` | Simpan album dalam folder (default) atau ZIP sesuai urutan, dengan soundtrack MP3 opsional. |
 | `-o`, `--output DIR` | Ganti folder tujuan. |
 | `--name id\|title`, `--title` | Nama standar `author-id.ext`. Judul dibersihkan dan dibatasi 60 karakter. Nama kosong atau terlarang kembali ke standar. Tabrakan menambah `-1`, `-2`, dst. |
 | `--provider auto\|tikwm\|tiktokio` | Otomatis mencoba TikWM lalu TikTokio jika layanan gagal. Pilihan eksplisit mengabaikan breaker. |
 | `--no-cache` | Lewati baca dan tulis metadata. Riwayat dan status provider tetap aktif. |
-| `--save-meta` | Simpan JSON di samping media. Berkas dapat memuat URL CDN sementara. |
-| `--dry-run` | Resolusi dan pratinjau tanpa menyimpan file. Bisa mengakses jaringan. |
+| `--save-meta` | Simpan JSON pendamping atau `metadata.json` di dalam album, dengan kualitas dan hash yang tersedia. URL CDN sementara dikecualikan. |
+| `--dry-run` | Resolusi, daftar kandidat kualitas dan pratinjau path tanpa transfer media atau penyimpanan output. |
 | `--json`, `-q` / `--quiet` | Satu objek JSON di stdout termasuk saat gagal. Progres di stderr. Mode senyap menonaktifkan progres dan ringkasan teks. |
 | `--web` | Jalankan formulir lokal. Format dipilih di formulir. |
+
+### Kualitas video
+
+Standard mengunduh satu sumber, dengan inspeksi FFprobe opsional. HD memeriksa kualitas file dan mencoba provider berikutnya jika kandidat awal belum mencapai HD. Best mengunduh dan membandingkan seluruh kandidat unik yang memenuhi filter, sehingga dapat memerlukan lebih banyak waktu, bandwidth dan ruang sementara.
+
+Hasil melaporkan resolusi, FPS, bitrate stream, codec, ukuran sumber, provider dan status verifikasi. Pemeringkatan Best mengutamakan jumlah piksel, sisi terpendek, bitrate dan FPS secara berurutan. Sift mempertahankan byte MP4 terpilih. Jika sebagian kandidat Best gagal, hasil berstatus `partial` dengan peringatan `BEST_PARTIAL`. HD tanpa ffprobe mengikuti label provider dengan status `unverified`.
+
+### Album foto
+
+Foto disimpan menggunakan format media asli yang telah diverifikasi, dengan nama `001.jpg`, `002.webp`, dan seterusnya berdasarkan urutan postingan. Jika soundtrack diminta, seluruh foto dan audio harus berhasil disiapkan sebelum album dipublikasikan. Jika nama telah digunakan, Sift menambah akhiran angka. Folder dengan penanda `.sift-incomplete` dilaporkan sebagai hasil terputus.
 
 ## Konfigurasi
 
@@ -51,20 +68,24 @@ Prioritas dari tertinggi ke terendah adalah opsi CLI, variabel lingkungan, `~/.c
 output_dir = "~/Downloads/tkdl"
 name_pattern = "id"
 max_bytes = 500000000
+max_photos = 100
+max_image_pixels = 50000000
 timeout_read = 60
 cache_ttl_hours = 6
 providers_enabled = ["tikwm", "tiktokio"]
 ffmpeg_path = "ffmpeg"
+ffprobe_path = "ffprobe"
+probe_timeout = 15
 ```
 
-Gunakan `TKDL_FFMPEG_PATH` untuk menentukan biner secara eksplisit. Dengan opsi instalasi `audio`, Sift dapat menggunakan FFmpeg dari imageio-ffmpeg bila perintah sistem tidak ditemukan.
+Gunakan `TKDL_FFMPEG_PATH` dan `TKDL_FFPROBE_PATH` untuk menentukan biner secara eksplisit. Dengan opsi instalasi `audio`, Sift dapat menggunakan FFmpeg dari imageio-ffmpeg bila perintah sistem tidak ditemukan. Distribusi FFmpeg penuh menyediakan ffprobe, misalnya melalui `winget install Gyan.FFmpeg` di Windows.
 
 ## Perilaku dan diagnosis
 
-- SQLite di `~/.cache/tkdl/sift.sqlite3` menyimpan metadata, waktu akses provider, status kegagalan dan riwayat file termasuk SHA-256. Cache menghindari pengambilan metadata berulang selama enam jam. Mengunduh lagi tetap mengambil berkas dari CDN. HTTP 403/404 menghapus metadata basi dan memicu satu percobaan baru.
+- SQLite di `~/.cache/tkdl/sift.sqlite3` menyimpan metadata per postingan dan provider, waktu akses, status kegagalan dan riwayat file termasuk SHA-256. Database Basalt 1.0 dimigrasikan otomatis. Cache berlaku enam jam per provider. HTTP 403/404 pada CDN menyegarkan metadata sumber untuk satu percobaan ulang.
 - Batas antarpermintaan TikWM satu detik dan TikTokio dua detik. Percobaan ulang untuk timeout permintaan, HTTP 429 dan 5xx memakai jeda satu dan tiga detik serta menghormati Retry-After. Tiga kegagalan berturut-turut menangguhkan provider selama lima menit sebelum satu uji pemulihan. Pratinjau memakai salinan basis data di memori.
-- File sementara `.part` diperiksa sebelum dipublikasikan, termasuk batas ukuran dan kecocokan Content-Length jika tersedia. TikTokio tidak selalu menyediakan durasi sehingga JSON dapat memuat `null`. Nama kreator TikTokio berasal dari URL.
-- Kode keluar 0 berarti sukses, 2 input atau konfigurasi salah, 3 resolusi/provider/CDN gagal, 4 masalah transfer atau penyimpanan, dan 5 kesalahan FFmpeg. Coba `--dry-run --no-cache --provider tikwm` atau `--provider tiktokio` untuk memeriksa satu sumber.
+- File sementara diperiksa sebelum dipublikasikan, termasuk batas ukuran dan kecocokan Content-Length jika tersedia. Batas `max_bytes` berlaku per file dan total media album. Foto dibatasi oleh jumlah dan dimensi maksimum. TikTokio tidak selalu menyediakan durasi sehingga JSON dapat memuat `null`.
+- Kode keluar 0 berarti sukses, 2 input atau format tidak sesuai, 3 resolusi/provider/kualitas atau soundtrack tidak tersedia, 4 masalah transfer atau penyimpanan, dan 5 kesalahan FFmpeg/ffprobe. Coba `--dry-run --no-cache --provider tikwm` atau `--provider tiktokio` untuk memeriksa satu sumber.
 
 ## Pengembangan
 
@@ -75,8 +96,8 @@ Gunakan `TKDL_FFMPEG_PATH` untuk menentukan biner secara eksplisit. Dengan opsi 
 .\.venv\Scripts\ruff check tkdl tests
 ```
 
-Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Fixture sukses TikTokio berasal dari HTML aktual dengan CSS, skrip dan URL sementara dihapus atau disamarkan.
+Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Atur `TKDL_LIVE_PHOTO_URL` ke tautan foto publik yang diizinkan untuk mengaktifkan tes kontrak album live. Fixture foto TikWM dan TikTokio berasal dari respons aktual yang telah disamarkan. Lihat [hasil validasi Basalt 1.1.0](docs/validation-1.1.0.md).
 
 ## Penggunaan
 
-Sift tidak berafiliasi dengan TikTok atau ByteDance. Kedua layanan tidak resmi dapat berubah sewaktu-waktu. URL video dikirim ke provider yang dipakai. Gunakan untuk konten pribadi yang Anda miliki atau diizinkan untuk diunduh. Hormati hak cipta kreator dan jangan gunakan secara komersial tanpa izin. Profil massal, hashtag, slideshow, Stories, dan video privat tidak didukung.
+Sift tidak berafiliasi dengan TikTok atau ByteDance. Kedua layanan tidak resmi dapat berubah sewaktu-waktu. URL postingan dikirim ke provider yang dipakai. Gunakan untuk konten pribadi yang Anda miliki atau diizinkan untuk diunduh. Hormati hak cipta kreator dan jangan gunakan secara komersial tanpa izin. Profil massal, hashtag, Stories dan video privat berada di luar cakupan Sift.

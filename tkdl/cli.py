@@ -14,11 +14,14 @@ class Parser(argparse.ArgumentParser):
 
 
 def parser():
-    p = Parser(prog="tkdl", description="Sift | Simpan video atau audio TikTok secara lokal.")
-    p.add_argument("url", nargs="?", help="URL video TikTok")
-    p.add_argument("-f", "--format", choices=["mp4", "mp3"], default="mp4")
+    p = Parser(prog="tkdl", description="Sift | Simpan foto, video atau audio TikTok secara lokal.")
+    p.add_argument("url", nargs="?", help="URL postingan TikTok")
+    p.add_argument("-f", "--format", choices=["auto", "mp4", "mp3", "photo"], default="auto")
+    p.add_argument("--quality", choices=["standard", "hd", "best"])
     p.add_argument("--hd", action="store_true", help="Utamakan HD")
     p.add_argument("--wm", action="store_true", help="Pilih video dengan watermark")
+    p.add_argument("--photo-output", choices=["folder", "zip"])
+    p.add_argument("--with-audio", action="store_true", help="Sertakan soundtrack foto")
     p.add_argument("-o", "--output", help="Folder tujuan")
     p.add_argument("--name", choices=["id", "title"])
     p.add_argument("--title", action="store_const", dest="name", const="title")
@@ -35,10 +38,13 @@ def parser():
 def execute(args):
     try:
         if not args.url:
-            raise Error("E_INPUT", "Masukkan URL video TikTok.")
+            raise Error("E_INPUT", "Masukkan URL postingan TikTok.")
         return run(args, load(args)), 0
     except Error as e:
-        return dict(error=e.code, message=str(e)), e.status
+        result = dict(error="E_PROVIDER" if e.code == "E_EXPIRED" else e.code, message=str(e))
+        if hasattr(e, "path"):
+            result["path"] = str(e.path)
+        return result, e.status
     except (OSError, sqlite3.Error) as e:
         return dict(error="E_IO", message=f"Periksa folder, izin dan ruang disk ({e})."), 4
 

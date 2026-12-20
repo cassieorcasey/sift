@@ -4,11 +4,13 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .models import MediaMeta, Variant
+from .models import MediaMeta, Photo, Variant
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos(video_id TEXT PRIMARY KEY, provider TEXT NOT NULL,
  meta_json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS media_cache(media_id TEXT NOT NULL, provider TEXT NOT NULL,
+ meta_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY(media_id, provider));
 CREATE TABLE IF NOT EXISTS downloads(video_id TEXT NOT NULL,path TEXT NOT NULL,
  sha256 TEXT,bytes INTEGER,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS breaker(provider TEXT PRIMARY KEY,fails INTEGER NOT NULL DEFAULT 0,
@@ -29,19 +31,27 @@ def connect(dry=False):
         finally:
             source.close()
     db.executescript(SCHEMA)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+            db.execute("INSERT OR IGNORE INTO media_cache SELECT * FROM videos")
+            db.execute("PRAGMA user_version = 2")
     return db
 
 
-def get(db, video_id, ttl):
+def get(db, video_id, ttl, provider=None):
     row = db.execute(
-        "SELECT meta_json FROM videos WHERE video_id=? AND fetched_at>?",
-        (video_id, time.time() - ttl * 3600),
+        """SELECT meta_json, provider FROM media_cache
+        WHERE media_id=? AND fetched_at>? AND (? IS NULL OR provider=?)
+        ORDER BY fetched_at DESC, provider LIMIT 1""",
+        (video_id, time.time() - ttl * 3600, provider, provider),
     ).fetchone()
     if row:
         try:
             data = json.loads(row[0])
             data["variants"] = [Variant(**v) for v in data["variants"]]
-            if data["id"] == video_id:
+            data["photos"] = [Photo(**p) for p in data.get("photos", [])]
+            if data["id"] == video_id and data["provider"] == row[1]:
                 return MediaMeta(**data)
         except (KeyError, TypeError, ValueError):
             pass
@@ -50,18 +60,26 @@ def get(db, video_id, ttl):
 def put(db, meta):
     with db:
         db.execute(
-            "INSERT OR REPLACE INTO videos VALUES(?,?,?,unixepoch())",
+            "INSERT OR REPLACE INTO media_cache VALUES(?,?,?,unixepoch())",
             (meta.id, meta.provider, json.dumps(asdict(meta))),
         )
 
 
-def discard(db, video_id):
+def discard(db, video_id, provider=None):
     with db:
-        db.execute("DELETE FROM videos WHERE video_id=?", (video_id,))
+        db.execute(
+            "DELETE FROM media_cache WHERE media_id=? AND (? IS NULL OR provider=?)",
+            (video_id, provider, provider),
+        )
 
 
 def record(db, video_id, path, digest, size):
+    record_many(db, video_id, [(path, digest, size)])
+
+
+def record_many(db, video_id, files):
     with db:
-        db.execute(
-            "INSERT INTO downloads VALUES(?,?,?,?,unixepoch())", (video_id, str(path), digest, size)
+        db.executemany(
+            "INSERT INTO downloads VALUES(?,?,?,?,unixepoch())",
+            [(video_id, str(path), digest, size) for path, digest, size in files],
         )

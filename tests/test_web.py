@@ -27,6 +27,59 @@ def test_local_form(monkeypatch):
                     "hd": True,
                     "path": None,
                 }
+                for invalid in (
+                    {"url": "a" * 2049, "format": "photo"},
+                    {"url": data["url"], "format": "auto", "quality": "ultra"},
+                    {"url": data["url"], "format": "photo", "with_audio": "true"},
+                    {"url": data["url"], "format": "mp4", "watermark": 1},
+                ):
+                    assert client.post(url + "/download", json=invalid).status_code == 400
+                monkeypatch.setattr(
+                    "tkdl.web.execute",
+                    lambda args: (
+                        (
+                            {
+                                name: getattr(args, name)
+                                for name in (
+                                    "format",
+                                    "quality",
+                                    "photo_output",
+                                    "with_audio",
+                                    "wm",
+                                    "conditional_options",
+                                )
+                            }
+                        ),
+                        0,
+                    ),
+                )
+                payload = {
+                    "url": data["url"],
+                    "format": "auto",
+                    "quality": "best",
+                    "photo_output": "zip",
+                    "with_audio": True,
+                    "watermark": True,
+                }
+                expected = {
+                    "format": "auto",
+                    "quality": "best",
+                    "photo_output": "zip",
+                    "with_audio": True,
+                    "wm": True,
+                    "conditional_options": True,
+                }
+                assert client.post(url + "/download", json=payload).json() == expected
+                client.headers["Origin"] = "https://example.org"
+                assert client.post(url + "/download", json=payload).status_code == 403
+                client.headers["Origin"] = url
+                assert Handler.workers.acquire(False)
+                assert Handler.workers.acquire(False)
+                try:
+                    assert client.post(url + "/download", json=payload).status_code == 429
+                finally:
+                    Handler.workers.release()
+                    Handler.workers.release()
         finally:
             server.shutdown()
             thread.join()

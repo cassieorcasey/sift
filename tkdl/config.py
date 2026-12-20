@@ -15,6 +15,10 @@ class Config:
     cache_ttl_hours: int = 6
     providers_enabled: tuple = ("tikwm", "tiktokio")
     ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
+    max_photos: int = 100
+    max_image_pixels: int = 50_000_000
+    probe_timeout: int = 15
 
 
 def load(args):
@@ -37,21 +41,24 @@ def load(args):
             or any(p not in defaults.providers_enabled for p in providers)
         ):
             raise ValueError("providers_enabled")
-        if (
-            name not in ("id", "title")
-            or not isinstance(get("ffmpeg_path"), str)
-            or not get("ffmpeg_path")
+        if name not in ("id", "title") or any(
+            not isinstance(get(k), str) or not get(k) for k in ("ffmpeg_path", "ffprobe_path")
         ):
             raise ValueError("name_pattern / ffmpeg_path")
         numbers = [int(str(get(k))) for k in ("max_bytes", "timeout_read", "cache_ttl_hours")]
         if min(numbers[:2]) <= 0 or numbers[2] < 0:
             raise ValueError("batas ukuran, timeout atau TTL")
+        limits = [int(str(get(k))) for k in ("max_photos", "max_image_pixels", "probe_timeout")]
+        if min(limits) <= 0:
+            raise ValueError("batas foto atau timeout ffprobe")
         return Config(
             Path(output).expanduser(),
             name,
             *numbers,
             tuple(dict.fromkeys(providers)),
             os.path.expanduser(get("ffmpeg_path")),
+            os.path.expanduser(get("ffprobe_path")),
+            *limits,
         )
     except (ValueError, TypeError, RuntimeError) as e:
         raise Error("E_INPUT", f"Periksa konfigurasi TKDL dan {path} ({e}).") from e

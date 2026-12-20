@@ -87,7 +87,7 @@ def test_integrity(mocks, tmp_path, monkeypatch):
     cdn.return_value = response(length=99)
     assert main([URL]) == 4
     cdn.return_value = response(body=b"<html>")
-    assert main([URL]) == 3
+    assert main([URL]) == 4
     monkeypatch.setenv("TKDL_MAX_BYTES", "4")
     cdn.return_value = response()
     cdn.return_value.headers = {}

@@ -33,3 +33,21 @@ def emit(result, json_mode, quiet):
         print(
             "Rencana" if result["dry_run"] else "Tersimpan", result["path"], result.get("bytes", "")
         )
+        if result.get("quality_status"):
+            quality = result.get("quality")
+            print(f"Kualitas {result['quality_requested']} · {result['quality_status']}")
+            if quality:
+                bitrate = quality["bitrate_bps"]
+                bitrate_text = f"{bitrate / 1e6:.2f} Mbps" if bitrate else "bitrate ?"
+                print(
+                    f"{quality['width']} × {quality['height']} · "
+                    f"{quality['fps'] or '?'} FPS · "
+                    f"{bitrate_text} · {quality['codec'] or '?'}"
+                )
+        if result.get("photo_count"):
+            print(
+                f"{result['photo_count']} foto · {result['photo_output']}"
+                + (" · audio MP3" if result["audio_included"] else "")
+            )
+        for warning in result.get("warnings", []):
+            print(warning, file=sys.stderr)

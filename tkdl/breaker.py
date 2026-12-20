@@ -30,7 +30,15 @@ class Breaker:
 
     def finish(self, name, error=None):
         with self.db:
-            if error is None or error in {"E_PRIVATE", "E_INPUT", "E_NOT_FOUND"}:
+            if error is None or error in {
+                "E_PRIVATE",
+                "E_INPUT",
+                "E_NOT_FOUND",
+                "E_GEO",
+                "E_UNSUPPORTED_MEDIA",
+                "E_NO_AUDIO",
+                "E_FORMAT",
+            }:
                 self.db.execute("DELETE FROM breaker WHERE provider=?", (name,))
             else:
                 self.db.execute(

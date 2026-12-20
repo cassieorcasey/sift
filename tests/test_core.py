@@ -27,7 +27,7 @@ URL = "https://www.tiktok.com/@demo/video/123"
     ],
 )
 def test_url(url):
-    assert resolve(url) == (URL, "123")
+    assert resolve(url) == (URL, "123", "video")
 
 
 @pytest.mark.parametrize(
@@ -38,7 +38,6 @@ def test_url(url):
         "https://tiktok.com@evil.com/@demo/video/123",
         "tiktok.com.fake/@demo/video/123",
         "https://[",
-        "tiktok.com/@demo/photo/123",
         "vm.tiktok.com/@demo/video/123",
     ],
 )
@@ -55,11 +54,20 @@ def test_redirect(short, monkeypatch):
     r = MagicMock(is_redirect=True, headers={"Location": URL + "?foo"})
     r.__enter__.return_value = r
     monkeypatch.setattr("tkdl.resolver.request", lambda *a, **kw: r)
-    assert resolve(short) == (URL, "123")
+    assert resolve(short) == (URL, "123", "video")
     r.headers["Location"] = "https://example.org/"
     with pytest.raises(Error) as exc:
         resolve(short)
     assert exc.value.code == "E_RESOLVE"
+
+
+def test_photo_url(monkeypatch):
+    url = URL.replace("/video/", "/photo/")
+    assert resolve(url + "?tracking=1") == (url, "123", "photo")
+    response = MagicMock(is_redirect=True, headers={"Location": url})
+    response.__enter__.return_value = response
+    monkeypatch.setattr("tkdl.resolver.request", lambda *a, **kw: response)
+    assert resolve("vt.tiktok.com/abc") == (url, "123", "photo")
 
 
 def test_tikwm(fixture):
