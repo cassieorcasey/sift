@@ -41,7 +41,7 @@ def test_dry_run(mocks, tmp_path, capsys):
 def test_success(mocks, tmp_path, capsys):
     wm, io, cdn = mocks
     for _ in range(2):
-        assert main([URL, "--save-meta", "--json"]) == 0
+        assert main([URL, "--save-meta", "--json", "--duplicate", "keep"]) == 0
         out = capsys.readouterr()
         assert "MB" in out.err
         path = Path(json.loads(out.out)["path"])

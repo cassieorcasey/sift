@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import shutil
@@ -12,7 +11,8 @@ from pathlib import Path
 
 import requests
 
-from . import cache, ffmpeg, photos, providers, quality
+from . import cache, duplicates, ffmpeg, history, photos, providers, quality
+from .history import file_info
 from .http import media_request as request
 from .models import Error, MediaMeta, Variant, VideoQuality
 from .naming import stem
@@ -81,12 +81,6 @@ def publish(part, path):
         os.link(part, path)
 
 
-def file_info(path):
-    with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"name": path.name, "bytes": path.stat().st_size, "sha256": digest}
-
-
 def result_for(url, meta, args, variant):
     return {
         "canonical_url": url,
@@ -120,25 +114,38 @@ def publication_error(path, error):
     return failure
 
 
-def publish_file(db, meta, part, folder, base, args, result):
+def publish_file(db, meta, part, folder, base, cfg, args, result):
     info = file_info(part)
-    while True:
-        path = destination(folder, base, args.format, args.save_meta)
+    with duplicates.publication_lock(meta.id, folder):
+        existing = duplicates.find(db, meta, cfg, args, info["sha256"])
+        if existing:
+            return duplicates.reused_result(
+                existing, args, "content_identical", result["canonical_url"]
+            )
+        while True:
+            path = destination(folder, base, args.format, args.save_meta)
+            try:
+                publish(part, path)
+                break
+            except FileExistsError:
+                continue
+        result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
+        duplicates.downloaded_result(result, args)
+        members = [info | {"name": path.name, "role": "video" if args.format == "mp4" else "audio"}]
         try:
-            publish(part, path)
-            break
-        except FileExistsError:
-            continue
-    result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
-    try:
-        if args.save_meta:
-            side = part.with_name("meta.part")
-            write_metadata(side, meta, result)
-            publish(side, path.with_suffix(".json"))
-        cache.record(db, meta.id, path, info["sha256"], info["bytes"])
-    except (sqlite3.Error, OSError) as e:
-        raise publication_error(path, e) from e
-    return result
+            if args.save_meta:
+                side = part.with_name("meta.part")
+                write_metadata(side, meta, result)
+                side_info = file_info(side)
+                output_side = path.with_suffix(".json")
+                publish(side, output_side)
+                members.append(side_info | {"name": output_side.name, "role": "metadata"})
+            result["history_id"] = history.record_result(
+                db, result, args, cfg, members, info["sha256"]
+            )
+        except (sqlite3.Error, OSError) as e:
+            raise publication_error(path, e) from e
+        return result
 
 
 def refresh(db, url, meta, cfg, args):
@@ -218,7 +225,7 @@ def save_single(db, url, meta, cfg, args, folder, binary, probe_binary, checked)
                     else "QUALITY_UNVERIFIED: FFprobe tidak tersedia; HD mengikuti label provider."
                 )
         result["providers_checked"] = list(checked)
-        return publish_file(db, meta, part, folder, base, args, result)
+        return publish_file(db, meta, part, folder, base, cfg, args, result)
 
 
 def save_album(db, url, meta, cfg, args, folder, checked):
@@ -238,48 +245,79 @@ def save_album(db, url, meta, cfg, args, folder, checked):
         staging = Path(tmp)
         files = photos.stage(meta, staging, cfg, args, transfer, file_info)
         result.update(files=files, bytes=sum(f["bytes"] for f in files), sha256=None)
+        content_digest = duplicates.album_fingerprint(files)
+        duplicates.downloaded_result(result, args)
+        members = list(files)
         if args.save_meta:
             write_metadata(staging / "metadata.json", meta, result)
+            members.append(file_info(staging / "metadata.json") | {"role": "metadata"})
         if ext:
             archive = photos.make_zip(staging, files, args.save_meta)
             info = file_info(archive)
-            while True:
-                path = destination(folder, base, ext, False)
-                try:
-                    publish(archive, path)
-                    break
-                except FileExistsError:
-                    continue
-            result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
-            try:
-                cache.record(db, meta.id, path, info["sha256"], info["bytes"])
-            except sqlite3.Error as e:
-                raise publication_error(path, e) from e
-            return result
-        while True:
-            path = destination(folder, base, "", False)
-            try:
-                path.mkdir(exist_ok=False)
-                break
-            except FileExistsError:
-                continue
-        marker = path / ".sift-incomplete"
-        try:
-            marker.touch(exist_ok=False)
-            for member in staging.iterdir():
-                member.rename(path / member.name)
-        except BaseException:
-            shutil.rmtree(path)
-            raise
-        result["path"] = str(path)
-        try:
-            cache.record_many(
-                db, meta.id, [(path / f["name"], f["sha256"], f["bytes"]) for f in files]
+        with duplicates.publication_lock(meta.id, folder):
+            existing = duplicates.find(db, meta, cfg, args, content_digest)
+            if existing:
+                return duplicates.reused_result(existing, args, "content_identical", url)
+            if ext:
+                return publish_zip(
+                    db,
+                    archive,
+                    info,
+                    folder,
+                    base,
+                    cfg,
+                    args,
+                    result,
+                    members,
+                    content_digest,
+                )
+            return publish_folder(
+                db, staging, folder, base, cfg, args, result, members, content_digest
             )
-            marker.unlink()
-        except (sqlite3.Error, OSError) as e:
-            raise publication_error(path, e) from e
-        return result
+
+
+def publish_zip(db, archive, info, folder, base, cfg, args, result, members, content_digest):
+    while True:
+        path = destination(folder, base, "zip", False)
+        try:
+            publish(archive, path)
+            break
+        except FileExistsError:
+            continue
+    result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
+    try:
+        archive_info = info | {"name": path.name, "role": "archive"}
+        result["history_id"] = history.record_result(
+            db, result, args, cfg, [archive_info, *members], content_digest
+        )
+    except (sqlite3.Error, OSError) as e:
+        raise publication_error(path, e) from e
+    return result
+
+
+def publish_folder(db, staging, folder, base, cfg, args, result, members, content_digest):
+    while True:
+        path = destination(folder, base, "", False)
+        try:
+            path.mkdir(exist_ok=False)
+            break
+        except FileExistsError:
+            continue
+    marker = path / ".sift-incomplete"
+    try:
+        marker.touch(exist_ok=False)
+        for member in staging.iterdir():
+            member.rename(path / member.name)
+    except BaseException:
+        shutil.rmtree(path)
+        raise
+    result["path"] = str(path)
+    try:
+        result["history_id"] = history.record_result(db, result, args, cfg, members, content_digest)
+        marker.unlink()
+    except (sqlite3.Error, OSError) as e:
+        raise publication_error(path, e) from e
+    return result
 
 
 def validate_options(args, media_type=None):
@@ -485,7 +523,14 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                 "HD_PARTIAL: Sebagian kandidat atau provider tidak dapat diperiksa."
             )
         return publish_file(
-            db, winner.meta, winner.path, folder, stem(winner.meta, cfg.name_pattern), args, result
+            db,
+            winner.meta,
+            winner.path,
+            folder,
+            stem(winner.meta, cfg.name_pattern),
+            cfg,
+            args,
+            result,
         )
 
 
@@ -503,7 +548,11 @@ def single_operation(db, url, metas, cfg, args, folder, binary, probe_binary, ch
                     return save_album(db, url, meta, cfg, args, folder, checked)
                 return save_single(db, url, meta, cfg, args, folder, binary, probe_binary, checked)
             except Error as e:
-                if hasattr(e, "path") or e.code == "E_FFMPEG":
+                if (
+                    hasattr(e, "path")
+                    or e.code == "E_FFMPEG"
+                    or isinstance(e, duplicates.LockError)
+                ):
                     raise
                 if e.code == "E_EXPIRED":
                     invalidate(db, meta, args)
@@ -525,8 +574,12 @@ def run(args, cfg):
     args = copy(args)
     validate_options(args)
     url, media_id, _hint = resolve(args.url, cfg.timeout_read)
-    binary = ffmpeg.locate(cfg.ffmpeg_path) if args.format == "mp3" and not args.dry_run else None
-    folder = cfg.output_dir.absolute()
+    binary = (
+        ffmpeg.locate(cfg.ffmpeg_path)
+        if (args.format == "mp3" and not args.dry_run and args.duplicate != "reuse")
+        else None
+    )
+    folder = Path(history.output_root(cfg.output_dir))
     checked, failures = [], []
     incomplete = photos.incomplete_folders(folder)
     with closing(cache.connect(args.dry_run)) as db:
@@ -535,6 +588,18 @@ def run(args, cfg):
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
+        if args.duplicate == "reuse" and not args.dry_run:
+            with duplicates.publication_lock(media_id, folder):
+                existing = duplicates.find(db, first, cfg, args)
+                if existing:
+                    result = duplicates.reused_result(existing, args, "previous_verified", url)
+                    result["warnings"].extend(
+                        f"INCOMPLETE_ALBUM: Album terputus tersimpan di {path}."
+                        for path in incomplete
+                    )
+                    return result
+        if args.format == "mp3" and not args.dry_run and binary is None:
+            binary = ffmpeg.locate(cfg.ffmpeg_path)
         metas = chain((first,), metas)
         probe_binary = quality.locate(cfg) if args.format == "mp4" and not args.dry_run else None
         if (
@@ -556,6 +621,10 @@ def run(args, cfg):
                 db, url, metas, cfg, args, folder, binary, probe_binary, checked, failures
             )
         result.setdefault("providers_checked", list(checked))
+        if args.dry_run:
+            result["previous_downloads_count"] = db.execute(
+                "SELECT count(*) FROM history_entries WHERE media_id=?", (media_id,)
+            ).fetchone()[0]
         result["warnings"].extend(
             f"INCOMPLETE_ALBUM: Album terputus tersimpan di {path}." for path in incomplete
         )

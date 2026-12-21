@@ -7,43 +7,87 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f7f7f2;color:#182e2c;font:16px/1.5 system-ui,sans-serif}
-header,main{width:min(780px,91%);margin:auto}
+header,main,nav{width:min(780px,91%);margin:auto}
 header,.brand,.row{display:flex;align-items:center;gap:12px}
-header{padding:32px 0;border-bottom:1px solid #d9dfd9;justify-content:space-between}
+header{padding:28px 0;border-bottom:1px solid #d9dfd9;justify-content:space-between}
 .brand{font-weight:800;font-size:26px;letter-spacing:-1px}
 small{color:#506561;font-size:14px}
-h1{font-size:clamp(36px,6vw,58px);line-height:1.1;letter-spacing:-.055em;margin:80px 0 30px}
-form{background:white;padding:18px;border:1px solid #cdd7d1;border-radius:18px;box-shadow:0 6px 18px #16372e08;display:grid;gap:16px}
-.url-row{display:flex;gap:10px;flex-wrap:wrap}
+nav{display:flex;gap:8px;padding:16px 0;border-bottom:1px solid #d9dfd9}
+nav button{background:transparent;color:#506561;padding:9px 16px}
+nav button[aria-current="page"]{background:#e1ede3;color:#005648}
+nav button:hover{background:#e1ede3;color:#005648}
+h1{font-size:clamp(36px,6vw,54px);line-height:1.1;letter-spacing:-.055em;margin:46px 0 26px}
+form,.panel{background:white;padding:18px;border:1px solid #cdd7d1;border-radius:18px;box-shadow:0 6px 18px #16372e08;display:grid;gap:16px;min-width:0}
+.url-row,.actions,.control{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .preferences{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 fieldset{border:1px solid #d9dfd9;border-radius:12px;margin:0;padding:12px;min-width:0}
 legend{font-size:13px;font-weight:650;color:#506561;padding:0 5px}
-.control{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .check{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px}
 .check input{min-width:0;width:17px;height:17px;flex:none;accent-color:#006454}
 [hidden]{display:none!important}
-form button{justify-self:end}
-input,button,select{font:inherit;padding:14px;border-radius:10px;border:0;color:inherit;background:white}
+input,button,select{font:inherit;padding:12px;border-radius:10px;border:0;color:inherit;background:white;max-width:100%}
 input{flex:1;min-width:180px}
-.url-row input{background:#f7f7f2;border:1px solid #d9dfd9}
+.url-row input,.search input{background:#f7f7f2;border:1px solid #d9dfd9}
 select{background:#f0f4ef}
-button{cursor:pointer;background:#006454;color:white;font-weight:650;padding-inline:24px}
+button{cursor:pointer;background:#006454;color:white;font-weight:650;padding-inline:20px}
 button:hover{background:#00483d}
-button:disabled{opacity:.6}
-:focus-visible{outline:3px solid #de8327}
-p{margin:14px 0 54px;color:#506561;font-size:14px}
-h2{font-size:19px;margin-bottom:12px}
-.row{padding:20px 0;border-top:1px solid #d9dfd9;overflow-wrap:anywhere}
-.row div{min-width:0}
+button.secondary,a.secondary{background:#e8f0eb;color:#005648}
+button.secondary:hover,a.secondary:hover{background:#dbeae0}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #de8327;outline-offset:2px}
+p{margin:14px 0 32px;color:#506561;font-size:14px}
+h2{font-size:19px;margin:20px 0 12px}
+h3{font-size:17px;margin:0}
+.row{padding:18px 0;border-top:1px solid #d9dfd9;overflow-wrap:anywhere}
+.row div{min-width:0;flex:1}
 .row strong,.row small{display:block}
 .bad{color:#9e3025}
 .warning{color:#87501a;margin-top:4px}
-@media(max-width:600px){.url-row input{flex-basis:100%}.url-row select{flex:1}.preferences{grid-template-columns:1fr}form button{justify-self:stretch}h1{margin-top:48px}}
+.actions{justify-content:flex-start}
+.form-actions{justify-content:space-between}
+.form-actions .control{font-size:14px}
+.form-actions button{flex:none}
+.details{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.details label{display:grid;gap:4px;font-size:13px}
+summary{cursor:pointer;color:#506561;font-size:14px}
+.panel{margin:16px 0}
+.preview-card{display:grid;grid-template-columns:116px minmax(0,1fr);gap:16px;align-items:start}
+.thumbnail{width:116px;height:128px;background:#e8f0eb;border-radius:10px;display:grid;place-items:center;color:#506561;font-size:13px;overflow:hidden}
+.thumbnail img{width:100%;height:100%;object-fit:contain}
+.preview-copy{min-width:0;overflow-wrap:anywhere}
+.preview-copy small{display:block;margin:4px 0}
+.compact{padding:7px 12px;font-size:13px;border-radius:8px;text-decoration:none;display:inline-block;font-weight:650}
+.search{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.entry-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.status{background:#e1ede3;color:#005648;border-radius:20px;padding:3px 9px;font-size:12px;font-weight:650}
+.status[data-state="missing"],.status[data-state="changed"],.status[data-state="incomplete"]{background:#f7e4dd;color:#9e3025}
+.status[data-state="inaccessible"],.status[data-state="unverified"]{background:#fff0cf;color:#87501a}
+.path{overflow-wrap:anywhere;margin-top:6px}
+.detail-files{list-style:none;padding:0;margin:0}
+.detail-files li{border-top:1px solid #d9dfd9;padding:8px 0;font-size:14px;overflow-wrap:anywhere}
+#history-detail{overflow-wrap:anywhere}
+.pagination{display:flex;gap:10px;justify-content:space-between;align-items:center;margin:18px 0}
+.screen-status{min-height:1.5em;margin-bottom:8px}
+@media(max-width:600px){
+.url-row input,.search input{flex-basis:100%;min-width:0}
+.url-row select,.search select{flex:1;min-width:0}
+.preferences{grid-template-columns:1fr}
+.form-actions{align-items:stretch}
+.form-actions .control{flex-basis:100%}
+.form-actions button{flex:1}
+.preview-card{grid-template-columns:88px minmax(0,1fr);gap:12px}
+.thumbnail{width:88px;height:104px}
+h1{margin-top:32px}
+form,.panel{padding:14px}
+.pagination button{font-size:13px;padding:10px}
+}
 </style>
 <header><div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#006454"/><path d="M8 10H26 M11 17H23 M15 24H19" fill="none" stroke="#c3f7bb" stroke-width="3.5" stroke-linecap="round"/></svg>Sift</div><small>● &nbsp; Mode lokal</small></header>
+<nav aria-label="Navigasi utama"><button id="nav-download" aria-current="page">Unduh</button><button id="nav-history">Riwayat <span id="history-count"></span></button></nav>
 <main>
+<section id="download-page">
 <h1>Unduh dari TikTok</h1>
-<form>
+<form id="download-form">
 <div class="url-row">
 <input name="url" required maxlength="2048" autocomplete="off" placeholder="Tempel tautan TikTok" aria-label="Tautan TikTok">
 <select name="format" aria-label="Format"><option value="auto">Auto</option><option value="mp4">MP4</option><option value="mp3">MP3</option><option value="photo">Foto</option></select>
@@ -61,64 +105,263 @@ h2{font-size:19px;margin-bottom:12px}
 <label class="check"><input type="checkbox" name="with_audio"> Sertakan audio MP3</label>
 </fieldset>
 </div>
-<button>Unduh ↓</button>
+<details>
+<summary>Pengaturan sumber dan file</summary>
+<div class="details">
+<label>Provider <select name="provider"><option value="">Konfigurasi</option><option value="auto">Auto</option><option value="tikwm">TikWM</option><option value="tiktokio">TikTokio</option></select></label>
+<label>Nama <select name="name"><option value="">Konfigurasi</option><option value="id">ID</option><option value="title">Judul</option></select></label>
+<label>Metadata <select name="save_meta"><option value="">Konfigurasi</option><option value="true">Simpan</option><option value="false">Tanpa metadata</option></select></label>
+</div>
+</details>
+<div class="actions form-actions">
+<label class="control">Duplikat <select name="duplicate"><option value="auto">Auto (identik)</option><option value="reuse">Reuse (hasil lama)</option><option value="keep">Keep (file baru)</option></select></label>
+<div class="actions">
+<button id="preview-button" type="button" class="secondary">Pratinjau</button>
+<button id="download-button" type="submit">Unduh ↓</button>
+</div>
+</div>
 </form>
+<section id="preview-panel" class="panel" aria-live="polite" hidden></section>
 <p>Gunakan hanya untuk konten milikmu atau yang diizinkan kreatornya.</p>
 <h2>Hasil sesi ini</h2>
-<section aria-live="polite"><small class="row" id="empty">Belum ada unduhan.</small></section>
+<section id="session-list" aria-live="polite"><small class="row" id="empty">Belum ada unduhan.</small></section>
+</section>
+<section id="history-page" hidden>
+<h1>Riwayat</h1>
+<form id="history-form" class="search">
+<input name="search" maxlength="200" placeholder="Cari judul, kreator atau ID" aria-label="Cari riwayat">
+<select name="format" aria-label="Filter format"><option value="">Semua format</option><option value="mp4">MP4</option><option value="mp3">MP3</option><option value="photo">Foto</option><option value="unknown">Tidak diketahui</option></select>
+<button type="submit">Cari</button>
+</form>
+<p id="history-status" class="screen-status" aria-live="polite"></p>
+<section id="history-list" aria-live="polite"></section>
+<div class="pagination"><button id="previous" class="secondary" disabled>Sebelumnya</button><small id="history-page-count"></small><button id="next" class="secondary" disabled>Berikutnya</button></div>
+<section id="history-detail" class="panel" aria-live="polite" hidden></section>
+</section>
 </main>
 <script>
-const form=document.querySelector('form'), list=document.querySelector('section');
-const {url:input,format,quality,watermark,photo_output,with_audio}=form.elements;
-const button=form.querySelector('button');
-let active=0;
-function updateOptions(){
-  document.querySelector('#video-options').hidden=!['auto','mp4'].includes(format.value);
-  document.querySelector('#photo-options').hidden=!['auto','photo'].includes(format.value);
-  document.querySelector('.preferences').hidden=format.value==='mp3';
-  document.querySelector('#best-note').hidden=quality.value!=='best';
+const form=document.querySelector('#download-form');
+const field=name=>form.elements.namedItem(name);
+const list=document.querySelector('#session-list');
+const previewPanel=document.querySelector('#preview-panel');
+const previewButton=document.querySelector('#preview-button');
+const downloadButton=document.querySelector('#download-button');
+const historyPage=document.querySelector('#history-page');
+const historyForm=document.querySelector('#history-form');
+const historyList=document.querySelector('#history-list');
+const historyDetail=document.querySelector('#history-detail');
+const historyStatus=document.querySelector('#history-status');
+const statuses={present:'Tersedia',missing:'Hilang',changed:'Berubah',inaccessible:'Tidak dapat diakses',unverified:'Belum diverifikasi',incomplete:'Terputus',verified:'Terverifikasi'};
+let active=0,previewRequest=0,previewKey=null,historyRequest=0,detailRequest=0,offset=0,total=0;
+function node(tag,text,cls){
+  const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;
 }
-format.onchange=quality.onchange=updateOptions;
+function action(text,fn,cls='secondary compact'){
+  const button=node('button',text,cls);button.type='button';button.onclick=fn;return button;
+}
+function size(bytes){return bytes==null?'Ukuran tidak diketahui':(bytes/1e6).toFixed(2)+' MB'}
+function date(value){return value?new Date(value).toLocaleString('id-ID'):'Waktu tidak diketahui'}
+function labelFormat(entry){return entry.output_format==='photo'?'Foto'+(entry.photo_output==='zip'?' · ZIP':''):entry.output_format.toUpperCase()}
+function statusBadge(status){const el=node('span',statuses[status]||status,'status');el.dataset.state=status;return el}
+function options(){
+  const selected=field('format').value;
+  const data={url:field('url').value.trim(),format:selected,duplicate:field('duplicate').value};
+  if(['auto','mp4'].includes(selected))Object.assign(data,{quality:field('quality').value,watermark:field('watermark').checked});
+  if(['auto','photo'].includes(selected))Object.assign(data,{photo_output:field('photo_output').value,with_audio:field('with_audio').checked});
+  for(const key of ['provider','name'])if(field(key).value)data[key]=field(key).value;
+  if(field('save_meta').value)data.save_meta=field('save_meta').value==='true';
+  return data;
+}
+function updateOptions(){
+  const selected=field('format').value;
+  document.querySelector('#video-options').hidden=!['auto','mp4'].includes(selected);
+  document.querySelector('#photo-options').hidden=!['auto','photo'].includes(selected);
+  document.querySelector('.preferences').hidden=selected==='mp3';
+  document.querySelector('#best-note').hidden=field('quality').value!=='best';
+}
+function invalidatePreview(){
+  previewRequest++;
+  if(!previewPanel.hidden&&previewKey!==JSON.stringify(options())){
+    previewPanel.replaceChildren(node('small','Pratinjau kedaluwarsa. Pilih Pratinjau untuk memperbarui.','warning'));
+    previewKey=null;
+  }
+}
+form.addEventListener('input',()=>{updateOptions();invalidatePreview()});
+form.addEventListener('change',()=>{updateOptions();invalidatePreview()});
 updateOptions();
-form.onsubmit=async event=>{
-  event.preventDefault();
-  if(active>=2)return;
-  const url=input.value.trim(),selected=format.value;
-  const payload={url,format:selected};
-  if(['auto','mp4'].includes(selected))Object.assign(payload,{quality:quality.value,watermark:watermark.checked});
-  if(['auto','photo'].includes(selected))Object.assign(payload,{photo_output:photo_output.value,with_audio:with_audio.checked});
-  document.querySelector('#empty')?.remove();
-  const row=document.createElement('div'),box=document.createElement('div');
-  const title=document.createElement('strong'),info=document.createElement('small');
-  row.className='row';row.append(box);box.append(title,info);list.prepend(row);
-  title.textContent='Memproses '+format.selectedOptions[0].text;
-  info.textContent=url;button.disabled=++active>=2;
-  try {
-    const response=await fetch('/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    const result=await response.json();
-    if(!response.ok)throw Error(result.message+(result.path?' · '+result.path:''));
-    title.textContent=(result.dry_run?'Pratinjau':'Tersimpan')+' · '+(result.title||'@'+result.author);
-    const details=['@'+result.author,result.provider,result.format.toUpperCase()];
-    if(result.bytes)details.push((result.bytes/1e6).toFixed(2)+' MB');
-    if(result.quality_status)details.push(result.quality_requested+' · '+result.quality_status);
-    if(result.quality){
-      const q=result.quality;
-      details.push(q.width+'×'+q.height);
-      if(q.fps)details.push(q.fps+' FPS');
-      if(q.bitrate_bps)details.push((q.bitrate_bps/1e6).toFixed(2)+' Mbps');
-      if(q.codec)details.push(q.codec);
+function busy(delta){active+=delta;downloadButton.disabled=previewButton.disabled=active>=2}
+async function post(endpoint,payload){
+  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const result=await response.json();
+  if(!response.ok)throw Error((result.message||'Permintaan gagal')+(result.path?' · '+result.path:''));
+  return result;
+}
+function renderPreview(result,payload){
+  const card=node('div',undefined,'preview-card'),thumb=node('div',undefined,'thumbnail'),copy=node('div',undefined,'preview-copy');
+  if(typeof result.thumbnail==='string'&&result.thumbnail.startsWith('data:image/jpeg;base64,')){
+    const img=node('img');img.alt='Thumbnail postingan';img.src=result.thumbnail;thumb.append(img);
+  }else{thumb.textContent=result.media_type==='photo'?'Foto':'Video'}
+  copy.append(node('h3',result.title||result.video_id));
+  const media=[result.author&&'@'+result.author,result.media_type==='photo'?'Foto':'Video'];
+  if(result.photo_count)media.push(result.photo_count+' foto');
+  if(result.duration_s!==null&&result.duration_s!==undefined)media.push(result.duration_s+' dtk');
+  if(result.audio_available)media.push('Soundtrack tersedia');
+  copy.append(node('small',media.filter(Boolean).join(' · ')));
+  if(result.format==='mp4')copy.append(node('small',(result.quality_requested||'Standard')+' · Belum diverifikasi'));
+  copy.append(node('small','Format tersedia: '+result.formats_available.map(f=>f.toUpperCase()).join(', ')));
+  copy.append(node('small','Sumber: '+result.candidates.map(c=>c.provider+' / '+c.variant).join(', ')));
+  if(result.audio_extraction_unverified&&result.format==='mp3')copy.append(node('small','Trek audio belum diperiksa.'));
+  card.append(thumb,copy);
+  previewPanel.replaceChildren(card,node('small','Perkiraan lokasi · '+result.path,'path'));
+  if(result.previous_downloads.length){
+    const related=node('div');related.append(node('strong','Riwayat terkait'));
+    for(const item of result.previous_downloads){
+      const priorQuality=item.quality_status==='partial'?' · Kualitas terdahulu partial':'';
+      related.append(node('small','#'+item.history_id+' · '+item.format.toUpperCase()+' · '+(statuses[item.file_status]||item.file_status)+' · '+(item.matches_request?'Opsi cocok, hash belum diperiksa':'Opsi berbeda')+priorQuality+' · '+item.path,'path'));
     }
+    previewPanel.append(related);
+    if(result.previous_downloads.some(item=>item.matches_request&&item.file_status==='present')){
+      if(result.quality_requested==='best')previewPanel.append(node('small','Reuse memakai kualitas yang tercatat pada unduhan sebelumnya.'));
+      previewPanel.append(action('Gunakan hasil lama',()=>{
+        if(previewKey!==JSON.stringify(options()))return;
+        submitDownload({...payload,duplicate:'reuse'});
+      }));
+    }
+  }
+  for(const warning of result.warnings||[])previewPanel.append(node('small',warning,'warning'));
+}
+previewButton.onclick=async()=>{
+  if(active>=2||!form.reportValidity())return;
+  const payload=options(),key=JSON.stringify(payload),id=++previewRequest;
+  previewKey=key;previewPanel.hidden=false;previewPanel.replaceChildren(node('small','Memeriksa metadata…'));busy(1);
+  try{
+    const result=await post('/preview',payload);
+    if(id===previewRequest&&key===JSON.stringify(options()))renderPreview(result,payload);
+  }catch(error){if(id===previewRequest)previewPanel.replaceChildren(node('small',error.message,'bad'))}
+  finally{busy(-1)}
+};
+function qualityText(result){
+  const details=[];
+  if(result.quality_status)details.push((result.quality_requested||'')+' · '+result.quality_status);
+  if(result.quality){
+    const q=result.quality;details.push(q.width+'×'+q.height);
+    if(q.fps)details.push(q.fps+' FPS');
+    if(q.bitrate_bps)details.push((q.bitrate_bps/1e6).toFixed(2)+' Mbps');
+    if(q.codec)details.push(q.codec);
+  }
+  return details;
+}
+async function submitDownload(payload){
+  if(active>=2)return;
+  document.querySelector('#empty')?.remove();
+  const row=node('div',undefined,'row'),box=node('div'),title=node('strong','Memproses unduhan'),info=node('small',payload.url);
+  row.append(box);box.append(title,info);list.prepend(row);busy(1);
+  try{
+    const result=await post('/download',payload);
+    const reused=result.download_status==='reused';
+    title.textContent=(result.dry_run?'Pratinjau':reused?'Sudah diunduh':'Tersimpan')+' · '+(result.title||result.author||result.video_id);
+    const details=[result.author&&'@'+result.author,result.provider,result.format.toUpperCase()];
+    if(result.bytes!=null)details.push(size(result.bytes));
+    details.push(...qualityText(result));
     if(result.photo_count)details.push(result.photo_count+' foto',result.photo_output);
     if(result.audio_included)details.push('Audio MP3');
-    info.textContent=details.join(' · ');
-    const path=document.createElement('small');path.textContent=result.path;box.append(path);
-    for(const message of result.warnings||[]){
-      const warning=document.createElement('small');warning.className='warning';warning.textContent=message;box.append(warning);
+    info.textContent=details.filter(Boolean).join(' · ');
+    box.append(node('small',result.path,'path'));
+    for(const warning of result.warnings||[])box.append(node('small',warning,'warning'));
+    if(reused)box.append(action('Unduh ulang',()=>submitDownload({...payload,duplicate:'keep'})));
+    if(field('url').value.trim()===payload.url){field('url').value='';invalidatePreview()}
+    if(!historyPage.hidden)loadHistory();else refreshCount();
+  }catch(error){title.textContent='Unduhan gagal';title.className='bad';info.textContent=error.message}
+  finally{busy(-1)}
+}
+form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())submitDownload(options())};
+function showPage(name){
+  const showHistory=name==='history';
+  historyPage.hidden=!showHistory;document.querySelector('#download-page').hidden=showHistory;
+  document.querySelector('#nav-history').setAttribute('aria-current',showHistory?'page':'false');
+  document.querySelector('#nav-download').setAttribute('aria-current',showHistory?'false':'page');
+  if(showHistory)loadHistory();
+}
+document.querySelector('#nav-download').onclick=()=>showPage('download');
+document.querySelector('#nav-history').onclick=()=>showPage('history');
+function updateCount(count){total=count;document.querySelector('#history-count').textContent='('+count+')'}
+async function refreshCount(){try{const r=await post('/history',{limit:1});updateCount(r.total)}catch{/* History remains available on demand. */}}
+async function copyPath(path){
+  try{await navigator.clipboard.writeText(path);historyStatus.textContent='Path disalin.'}
+  catch{historyStatus.textContent='Path tidak dapat disalin. Pilih teks path untuk menyalin.'}
+}
+function safeTikTok(value){
+  if(typeof value!=='string')return null;
+  try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='www.tiktok.com'&&!url.port&&!url.username&&!url.password&&!url.search&&!url.hash&&/^\/@[\w.-]+\/(video|photo)\/[0-9]{1,25}$/.test(url.pathname)?url.href:null}catch{return null}
+}
+function resetForm(entry){
+  if(!safeTikTok(entry.canonical_url)||!entry.options)return;
+  const o=entry.options;field('url').value=entry.canonical_url;field('format').value=o.format;
+  field('quality').value=o.quality||'standard';field('watermark').checked=!!o.watermark;
+  field('photo_output').value=o.photo_output||'folder';field('with_audio').checked=!!o.with_audio;
+  field('provider').value=o.provider_requested||'';field('name').value=o.name_pattern||'';
+  field('save_meta').value=String(!!o.save_meta);field('duplicate').value='auto';
+  updateOptions();invalidatePreview();showPage('download');field('url').focus();
+}
+function historyRow(entry){
+  const row=node('div',undefined,'row'),box=node('div'),top=node('div',undefined,'entry-top');
+  top.append(node('strong',entry.title||entry.media_id),statusBadge(entry.file_status));
+  const detail=[entry.author?'@'+entry.author:null,labelFormat(entry),size(entry.bytes),date(entry.created_at),entry.legacy?'Legacy':null];
+  if(entry.result?.photo_count)detail.push(entry.result.photo_count+' foto');
+  box.append(top,node('small',detail.filter(Boolean).join(' · ')),node('small',entry.output_path,'path'));
+  const actions=node('div',undefined,'actions');
+  actions.append(action('Detail',()=>openDetail(entry.id,false)),action('Salin path',()=>copyPath(entry.output_path)));
+  if(entry.options&&safeTikTok(entry.canonical_url))actions.append(action('Atur ulang',()=>resetForm(entry)));
+  const link=safeTikTok(entry.canonical_url);
+  if(link){const a=node('a','Buka TikTok','secondary compact');a.href=link;a.target='_blank';a.rel='noopener noreferrer';actions.append(a)}
+  box.append(actions);row.append(box);return row;
+}
+async function loadHistory(){
+  const id=++historyRequest;detailRequest++;historyDetail.hidden=true;
+  historyStatus.textContent='Memuat riwayat…';
+  try{
+    const filter=historyForm.elements.namedItem('format').value;
+    const payload={search:historyForm.elements.namedItem('search').value.trim(),limit:20,offset};
+    if(filter)payload.format=filter;
+    const result=await post('/history',payload);
+    if(id!==historyRequest)return;
+    if(!payload.search&&!filter)updateCount(result.total);
+    historyList.replaceChildren(...result.entries.map(historyRow));
+    if(!result.entries.length)historyList.append(node('small','Belum ada hasil riwayat.','row'));
+    historyStatus.textContent=result.total+' entri';
+    document.querySelector('#history-page-count').textContent=result.total?String(Math.floor(result.offset/result.limit)+1)+' / '+Math.ceil(result.total/result.limit):'0 / 0';
+    document.querySelector('#previous').disabled=result.offset===0;
+    document.querySelector('#next').disabled=result.offset+result.limit>=result.total;
+  }catch(error){if(id===historyRequest)historyStatus.textContent=error.message}
+}
+historyForm.onsubmit=event=>{event.preventDefault();offset=0;loadHistory()};
+historyForm.elements.namedItem('format').onchange=()=>{offset=0;loadHistory()};
+document.querySelector('#previous').onclick=()=>{offset=Math.max(0,offset-20);loadHistory()};
+document.querySelector('#next').onclick=()=>{offset+=20;loadHistory()};
+async function openDetail(entryId,verify){
+  if(verify&&active>=2){historyStatus.textContent='Dua operasi aktif. Coba lagi nanti.';return}
+  const id=++detailRequest;
+  historyDetail.hidden=false;historyDetail.replaceChildren(node('small',verify?'Memverifikasi SHA-256…':'Memuat detail…'));
+  if(verify)busy(1);
+  try{
+    const result=await post('/history/detail',{id:entryId,verify});
+    if(id!==detailRequest)return;
+    const entry=result.entry,snapshot=entry.result||{};
+    historyDetail.replaceChildren(node('h2','Detail #'+entry.id),node('strong',entry.title||entry.media_id),statusBadge(entry.file_status),node('small',entry.output_path,'path'));
+    const details=[labelFormat(entry),entry.provider,size(entry.bytes),date(entry.created_at),...qualityText(snapshot)];
+    historyDetail.append(node('small',details.filter(Boolean).join(' · ')));
+    const members=node('ul',undefined,'detail-files');
+    for(const file of entry.files){
+      const checked=result.verification?.files.find(f=>f.name===file.name&&f.role===file.role);
+      members.append(node('li',file.name+' · '+file.role+' · '+size(file.bytes)+(checked?' · '+(statuses[checked.status]||checked.status):'')));
     }
-    if(input.value.trim()===url)input.value='';
-  } catch(error){
-    title.textContent='Unduhan gagal';title.className='bad';info.textContent=error.message;
-  } finally {active--;button.disabled=false}
-};
+    historyDetail.append(members);
+    if(result.verification)historyDetail.append(node('small','SHA-256 · '+(statuses[result.verification.status]||result.verification.status)));
+    for(const warning of snapshot.warnings||[])historyDetail.append(node('small',warning,'warning'));
+    historyDetail.append(action('Verifikasi file',()=>openDetail(entryId,true)),action('Salin path',()=>copyPath(entry.output_path)));
+  }catch(error){if(id===detailRequest)historyDetail.replaceChildren(node('small',error.message,'bad'))}
+  finally{if(verify)busy(-1)}
+}
+refreshCount();
 </script>
 </html>

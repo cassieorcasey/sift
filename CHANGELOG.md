@@ -1,5 +1,16 @@
 # Riwayat rilis Sift
 
+## Basalt 1.2.0 (1.2.0)
+
+- Download History persisten di CLI dan web, dengan pencarian, filter format, pagination, detail anggota dan verifikasi SHA-256.
+- Migrasi SQLite skema 3 mempertahankan record lama sebagai entri Legacy per file. Album baru mempunyai satu entri per hasil.
+- Smart Duplicate Detection menggunakan hash file atau fingerprint manifest album. Kebijakan default Auto menggunakan kembali hasil identik, Reuse memverifikasi hasil sebelum transfer, dan Keep selalu membuat salinan baru.
+- Lock publikasi lintas proses mencegah salinan berlebih ketika hasil Auto identik selesai bersamaan.
+- Download Preview menampilkan metadata media, status kualitas pending, hasil terdahulu dan thumbnail terbatas di web.
+- Payload unduh Basalt 1.1.0 tetap didukung. Hasil unduhan menyertakan status downloaded atau reused serta ID riwayat.
+
+Lihat [hasil validasi Basalt 1.2.0](docs/validation-1.2.0.md).
+
 ## Basalt 1.1.0 (1.1.0)
 
 - Deteksi otomatis postingan foto dan video, termasuk tautan pendek TikTok.

@@ -1,6 +1,6 @@
-# Sift · Basalt 1.1.0
+# Sift · Basalt 1.2.0
 
-Simpan foto, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal. Nama perintah `sift` dan `tkdl` setara.
+Simpan foto, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal, dengan riwayat permanen, pratinjau dan deteksi hasil identik. Nama perintah `sift` dan `tkdl` setara.
 
 ## Mulai di Windows
 
@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\sift --web
 ```
 
-Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. File tersimpan di `~/Downloads/tkdl`. Daftar hasil berlaku selama halaman terbuka. Server hanya menerima koneksi lokal dan memproses maksimal dua unduhan bersamaan. Tekan Ctrl+C untuk berhenti.
+Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. Gunakan **Pratinjau** untuk melihat metadata dan riwayat terkait, atau **Unduh** langsung. File tersimpan di `~/Downloads/tkdl`. Bagian **Riwayat** tetap tersedia setelah halaman dimuat ulang. Server hanya menerima koneksi lokal dan memproses maksimal dua operasi berat bersamaan. Tekan Ctrl+C untuk berhenti.
 
 Jika memakai pipx, jalankan `pipx install ".[audio]"`. Pillow terpasang otomatis untuk verifikasi foto JPEG, PNG dan WebP. Mode Best memerlukan ffprobe dari distribusi FFmpeg penuh. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
 
@@ -24,6 +24,7 @@ Contoh berikut memakai virtual environment yang sudah terpasang.
 $url = 'https://www.tiktok.com/@nama/video/1234567890123456789' # ganti dengan URL asli
 $photoUrl = 'https://www.tiktok.com/@nama/photo/1234567890123456789' # ganti dengan URL asli
 .\.venv\Scripts\sift $url --dry-run --json
+.\.venv\Scripts\sift $url --preview --quality best --json
 .\.venv\Scripts\sift $url --hd --save-meta
 .\.venv\Scripts\sift $url --quality best --json
 .\.venv\Scripts\sift $url -f mp3 --title -o .\audio
@@ -31,6 +32,11 @@ $photoUrl = 'https://www.tiktok.com/@nama/photo/1234567890123456789' # ganti den
 .\.venv\Scripts\sift $photoUrl -f photo --photo-output zip --with-audio --save-meta
 .\.venv\Scripts\sift $photoUrl -f mp3
 .\.venv\Scripts\tkdl $url --provider tiktokio --no-cache
+.\.venv\Scripts\sift --history --search demo --history-format mp4
+.\.venv\Scripts\sift --history --history-id 42 --verify --json
+.\.venv\Scripts\sift $url --duplicate auto
+.\.venv\Scripts\sift $url --duplicate reuse
+.\.venv\Scripts\sift $url --duplicate keep
 ```
 
 URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t/ juga diterima. Sift menghapus parameter pelacakan.
@@ -47,6 +53,10 @@ URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t
 | `--no-cache` | Lewati baca dan tulis metadata. Riwayat dan status provider tetap aktif. |
 | `--save-meta` | Simpan JSON pendamping atau `metadata.json` di dalam album, dengan kualitas dan hash yang tersedia. URL CDN sementara dikecualikan. |
 | `--dry-run` | Resolusi, daftar kandidat kualitas dan pratinjau path tanpa transfer media atau penyimpanan output. |
+| `--preview` | Tampilkan metadata, opsi media, kandidat kualitas dan riwayat relevan tanpa transfer penuh. Web dapat menampilkan thumbnail kecil. |
+| `--duplicate auto\|reuse\|keep` | Auto (default) menyimpan satu hasil jika byte dan opsi identik. Reuse memeriksa hasil lama sebelum transfer. Keep selalu membuat file baru. |
+| `--history` | Daftar riwayat lokal tanpa URL. Gunakan `--search`, `--history-format`, `--limit` dan `--offset` untuk filter atau pagination. |
+| `--history --history-id ID [--verify]` | Detail anggota media dan snapshot kualitas. `--verify` menghitung ulang SHA-256. |
 | `--json`, `-q` / `--quiet` | Satu objek JSON di stdout termasuk saat gagal. Progres di stderr. Mode senyap menonaktifkan progres dan ringkasan teks. |
 | `--web` | Jalankan formulir lokal. Format dipilih di formulir. |
 
@@ -59,6 +69,14 @@ Hasil melaporkan resolusi, FPS, bitrate stream, codec, ukuran sumber, provider d
 ### Album foto
 
 Foto disimpan menggunakan format media asli yang telah diverifikasi, dengan nama `001.jpg`, `002.webp`, dan seterusnya berdasarkan urutan postingan. Jika soundtrack diminta, seluruh foto dan audio harus berhasil disiapkan sebelum album dipublikasikan. Jika nama telah digunakan, Sift menambah akhiran angka. Folder dengan penanda `.sift-incomplete` dilaporkan sebagai hasil terputus.
+
+### Riwayat, preview dan duplikat
+
+Riwayat menyimpan satu entri per hasil, termasuk anggota album, opsi unduhan, snapshot kualitas, ukuran dan hash. Cari judul, kreator, ID atau nama file. Status lokal pada daftar didasarkan pada tipe dan ukuran file. Gunakan verifikasi detail untuk memeriksa SHA-256 aktual. Record unduhan Basalt 1.0 dan 1.1 yang belum mempunyai metadata lengkap tampil sebagai Legacy per file.
+
+Auto mengikuti mode kualitas saat ini, lalu menggunakan hasil lokal terverifikasi jika konten, format, opsi dan tujuan sesuai. Reuse menghemat transfer dengan memverifikasi hasil lama terlebih dahulu. Reuse Best menggunakan snapshot kualitas unduhan terdahulu. Keep menerbitkan file baru dengan suffix. Hasil yang dipakai kembali menyertakan `history_id`, `download_status: reused` dan path asal.
+
+Preview menampilkan informasi provider dan perkiraan path. Kualitas Best berstatus pending hingga sumber diinspeksi melalui ffprobe. Thumbnail web maksimal 320×320 piksel dan tidak disimpan permanen. Preview dan dry-run tidak mencatat unduhan selesai.
 
 ## Konfigurasi
 
@@ -82,7 +100,7 @@ Gunakan `TKDL_FFMPEG_PATH` dan `TKDL_FFPROBE_PATH` untuk menentukan biner secara
 
 ## Perilaku dan diagnosis
 
-- SQLite di `~/.cache/tkdl/sift.sqlite3` menyimpan metadata per postingan dan provider, waktu akses, status kegagalan dan riwayat file termasuk SHA-256. Database Basalt 1.0 dimigrasikan otomatis. Cache berlaku enam jam per provider. HTTP 403/404 pada CDN menyegarkan metadata sumber untuk satu percobaan ulang.
+- SQLite di `~/.cache/tkdl/sift.sqlite3` menyimpan metadata per postingan dan provider, waktu akses, status kegagalan serta riwayat hasil dan anggota file. Skema 3 memigrasikan database Basalt 1.0 dan 1.1 secara otomatis. Cache berlaku enam jam per provider. HTTP 403/404 pada CDN menyegarkan metadata sumber untuk satu percobaan ulang.
 - Batas antarpermintaan TikWM satu detik dan TikTokio dua detik. Percobaan ulang untuk timeout permintaan, HTTP 429 dan 5xx memakai jeda satu dan tiga detik serta menghormati Retry-After. Tiga kegagalan berturut-turut menangguhkan provider selama lima menit sebelum satu uji pemulihan. Pratinjau memakai salinan basis data di memori.
 - File sementara diperiksa sebelum dipublikasikan, termasuk batas ukuran dan kecocokan Content-Length jika tersedia. Batas `max_bytes` berlaku per file dan total media album. Foto dibatasi oleh jumlah dan dimensi maksimum. TikTokio tidak selalu menyediakan durasi sehingga JSON dapat memuat `null`.
 - Kode keluar 0 berarti sukses, 2 input atau format tidak sesuai, 3 resolusi/provider/kualitas atau soundtrack tidak tersedia, 4 masalah transfer atau penyimpanan, dan 5 kesalahan FFmpeg/ffprobe. Coba `--dry-run --no-cache --provider tikwm` atau `--provider tiktokio` untuk memeriksa satu sumber.
@@ -96,7 +114,7 @@ Gunakan `TKDL_FFMPEG_PATH` dan `TKDL_FFPROBE_PATH` untuk menentukan biner secara
 .\.venv\Scripts\ruff check tkdl tests
 ```
 
-Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Atur `TKDL_LIVE_PHOTO_URL` ke tautan foto publik yang diizinkan untuk mengaktifkan tes kontrak album live. Fixture foto TikWM dan TikTokio berasal dari respons aktual yang telah disamarkan. Lihat [hasil validasi Basalt 1.1.0](docs/validation-1.1.0.md).
+Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Atur `TKDL_LIVE_PHOTO_URL` ke tautan foto publik yang diizinkan untuk mengaktifkan tes kontrak album live. Fixture foto TikWM dan TikTokio berasal dari respons aktual yang telah disamarkan. Lihat [hasil validasi Basalt 1.2.0](docs/validation-1.2.0.md).
 
 ## Penggunaan
 

@@ -1,6 +1,7 @@
 import json
 import sys
 import time
+from datetime import datetime
 
 
 class Progress:
@@ -29,9 +30,23 @@ def emit(result, json_mode, quiet):
     elif "error" in result:
         print(result["error"], result["message"], file=sys.stderr)
     elif not quiet:
+        if result.get("operation") in ("history", "history_detail"):
+            emit_history(result)
+            return
+        if result.get("operation") == "preview":
+            emit_preview(result)
+            return
         print(result["canonical_url"], result["video_id"], result["provider"], result["variant"])
         print(
-            "Rencana" if result["dry_run"] else "Tersimpan", result["path"], result.get("bytes", "")
+            "Rencana"
+            if result["dry_run"]
+            else (
+                "Sudah tersedia · menggunakan unduhan sebelumnya"
+                if result.get("download_status") == "reused"
+                else "Tersimpan"
+            ),
+            result["path"],
+            result.get("bytes", ""),
         )
         if result.get("quality_status"):
             quality = result.get("quality")
@@ -51,3 +66,62 @@ def emit(result, json_mode, quiet):
             )
         for warning in result.get("warnings", []):
             print(warning, file=sys.stderr)
+
+
+def emit_history(result):
+    entries = result.get("entries", [result.get("entry")])
+    if not entries:
+        print("Riwayat kosong.")
+    for entry in entries:
+        stamp = datetime.fromisoformat(entry["created_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
+        label = " · Legacy" if entry["legacy"] else ""
+        print(
+            f"#{entry['id']} · {entry['title'] or entry['media_id']} · "
+            f"{entry['output_format']} · {entry['file_status']}{label}"
+        )
+        print(f"  {entry['author'] or '?'} · {entry['bytes'] or 0:,} byte · {stamp}")
+        print(f"  {entry['output_path']}")
+        if result["operation"] == "history_detail":
+            snapshot = entry.get("result") or {}
+            if snapshot.get("quality"):
+                print("  Kualitas", json.dumps(snapshot["quality"], ensure_ascii=False))
+            for member in entry["files"]:
+                print(f"  {member['role']} · {member['name']} · {member['bytes']} byte")
+    if "total" in result:
+        print(f"{len(entries)} dari {result['total']} entri (offset {result['offset']})")
+    if "verification" in result:
+        print("Verifikasi SHA-256", result["verification"]["status"])
+        for member in result["verification"]["files"]:
+            print(f"  {member['name']} · {member['status']}")
+
+
+def emit_preview(result):
+    print(
+        result["title"] or result["video_id"], "· @" + result["author"], "·", result["media_type"]
+    )
+    print(result["canonical_url"])
+    if result["media_type"] == "photo":
+        print(
+            f"{result['photo_count']} foto · soundtrack {'tersedia' if result['audio_available'] else 'tidak tersedia'}"
+        )
+    elif result["duration_s"] is not None:
+        print(f"Durasi {result['duration_s']} detik")
+    print("Format", ", ".join(result["formats_available"]))
+    if result["format"] == "mp4":
+        print(f"Kualitas {result['quality_requested']} · belum diverifikasi")
+    for candidate in result["candidates"]:
+        hint = ""
+        if candidate.get("width_hint") and candidate.get("height_hint"):
+            hint = f" · {candidate['width_hint']} × {candidate['height_hint']} (metadata)"
+        print(f"  {candidate['provider']} · {candidate['variant']}{hint}")
+    print("Perkiraan output", result["path"])
+    for entry in result["previous_downloads"]:
+        previous_quality = (
+            " · kualitas terdahulu partial" if entry.get("quality_status") == "partial" else ""
+        )
+        print(
+            f"  Riwayat #{entry['history_id']} · {entry['file_status']} · "
+            f"{'opsi cocok' if entry['matches_request'] else 'opsi berbeda'}{previous_quality}"
+        )
+    for warning in result["warnings"]:
+        print(warning, file=sys.stderr)

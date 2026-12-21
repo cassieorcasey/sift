@@ -144,7 +144,9 @@ def test_album_roundtrip(photo_mocks, output, tmp_path):
         rows = db.execute("SELECT path, sha256 FROM downloads").fetchall()
         assert len(rows) == (1 if output == "zip" else 4)
         assert all(Path(row[0]).is_absolute() for row in rows)
-    another, code = execute(args("--photo-output", output, "--with-audio", url=PHOTO_URL))
+    another, code = execute(
+        args("--photo-output", output, "--with-audio", "--duplicate", "keep", url=PHOTO_URL)
+    )
     assert code == 0 and another["path"] != result["path"] and path.exists()
 
 
@@ -403,7 +405,7 @@ def test_cache_migration(tmp_path, fixture):
         db.execute("INSERT INTO downloads VALUES('123','old','hash',4,0)")
     with closing(cache.connect(dry=True)) as db:
         assert cache.get(db, "123", 6, "tikwm").media_type == "video"
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     with closing(sqlite3.connect(db_path)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
     with closing(cache.connect()) as db:

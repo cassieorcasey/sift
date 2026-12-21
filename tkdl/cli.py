@@ -1,7 +1,9 @@
 import argparse
 import sqlite3
 import sys
+from contextlib import closing
 
+from . import cache, history, preview
 from .config import load
 from .download import run
 from .models import Error
@@ -12,11 +14,32 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Error("E_INPUT", message + ". Lihat tkdl --help.")
 
+    def parse_args(self, args=None, namespace=None):
+        options = super().parse_args(args, namespace)
+        options.download_explicit = any(
+            getattr(options, key) is not None
+            for key in (
+                "format",
+                "quality",
+                "photo_output",
+                "output",
+                "name",
+                "provider",
+                "duplicate",
+            )
+        ) or any(
+            getattr(options, key) for key in ("hd", "wm", "with_audio", "no_cache", "save_meta")
+        )
+        options.format = options.format or "auto"
+        options.provider = options.provider or "auto"
+        options.duplicate = options.duplicate or "auto"
+        return options
+
 
 def parser():
     p = Parser(prog="tkdl", description="Sift | Simpan foto, video atau audio TikTok secara lokal.")
     p.add_argument("url", nargs="?", help="URL postingan TikTok")
-    p.add_argument("-f", "--format", choices=["auto", "mp4", "mp3", "photo"], default="auto")
+    p.add_argument("-f", "--format", choices=["auto", "mp4", "mp3", "photo"])
     p.add_argument("--quality", choices=["standard", "hd", "best"])
     p.add_argument("--hd", action="store_true", help="Utamakan HD")
     p.add_argument("--wm", action="store_true", help="Pilih video dengan watermark")
@@ -25,20 +48,59 @@ def parser():
     p.add_argument("-o", "--output", help="Folder tujuan")
     p.add_argument("--name", choices=["id", "title"])
     p.add_argument("--title", action="store_const", dest="name", const="title")
-    p.add_argument("--provider", choices=["auto", "tikwm", "tiktokio"], default="auto")
+    p.add_argument("--provider", choices=["auto", "tikwm", "tiktokio"])
+    p.add_argument(
+        "--duplicate",
+        choices=["auto", "reuse", "keep"],
+        help="Kebijakan hasil identik (default: auto)",
+    )
     p.add_argument("--json", action="store_true", help="Keluarkan JSON per baris")
     p.add_argument("--no-cache", action="store_true", help="Lewati cache metadata")
     p.add_argument("--save-meta", action="store_true", help="Simpan metadata JSON")
-    p.add_argument("--dry-run", action="store_true", help="Periksa tanpa menulis file")
+    operations = p.add_mutually_exclusive_group()
+    operations.add_argument("--dry-run", action="store_true", help="Periksa tanpa menulis file")
+    operations.add_argument("--history", action="store_true", help="Tampilkan riwayat unduhan")
+    operations.add_argument("--preview", action="store_true", help="Tampilkan metadata postingan")
+    operations.add_argument("--web", action="store_true", help="Jalankan antarmuka lokal")
+    p.add_argument("--history-id", type=int, help="Detail ID riwayat")
+    p.add_argument("--search", help="Cari judul, kreator, ID atau nama file")
+    p.add_argument("--history-format", choices=history.FORMATS)
+    p.add_argument("--limit", type=int)
+    p.add_argument("--offset", type=int)
+    p.add_argument("--verify", action="store_true", help="Verifikasi hash detail riwayat")
     p.add_argument("-q", "--quiet", action="store_true")
-    p.add_argument("--web", action="store_true", help="Jalankan antarmuka lokal")
     return p
+
+
+def validate_operation(args):
+    list_options = any(
+        getattr(args, key) is not None for key in ("search", "history_format", "limit", "offset")
+    )
+    if args.history:
+        if args.url is not None or args.download_explicit:
+            raise Error("E_INPUT", "History tidak menerima URL atau opsi unduhan.")
+        if args.history_id is not None and list_options:
+            raise Error("E_INPUT", "Detail history tidak menerima filter atau pagination.")
+        if args.verify and args.history_id is None:
+            raise Error("E_INPUT", "--verify memerlukan --history-id.")
+    elif list_options or args.history_id is not None or args.verify:
+        raise Error("E_INPUT", "Opsi riwayat memerlukan --history.")
 
 
 def execute(args):
     try:
+        validate_operation(args)
+        if args.history:
+            with closing(cache.connect()) as db:
+                if args.history_id is not None:
+                    return history.detail(db, args.history_id, args.verify), 0
+                return history.list_entries(
+                    db, args.search, args.history_format, args.limit, args.offset
+                ), 0
         if not args.url:
             raise Error("E_INPUT", "Masukkan URL postingan TikTok.")
+        if args.preview:
+            return preview.run(args, load(args), thumbnail=getattr(args, "thumbnail", False)), 0
         return run(args, load(args)), 0
     except Error as e:
         result = dict(error="E_PROVIDER" if e.code == "E_EXPIRED" else e.code, message=str(e))
@@ -53,6 +115,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         args = parser().parse_args(argv)
+        validate_operation(args)
         if args.web:
             from .web import serve
 
