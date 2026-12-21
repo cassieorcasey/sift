@@ -1,3 +1,4 @@
+import re
 import shutil
 import warnings
 import zipfile
@@ -10,6 +11,83 @@ from .models import Error
 from .output import Progress
 
 FORMATS = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
+SELECTION_MAX_LENGTH = 2048
+
+
+def selection_error(message, total=None):
+    if total is not None:
+        message += f" Tersedia {total} foto."
+    error = Error("E_SELECTION", message)
+    if total is not None:
+        error.photo_total = total
+    return error
+
+
+def normalize_indices(values, limit):
+    if not isinstance(values, (list, tuple)) or not values or len(values) > limit:
+        raise selection_error("Pilih minimal satu foto dalam batas max_photos.")
+    if any(type(index) is not int or index <= 0 for index in values):
+        raise selection_error("Nomor foto harus bilangan bulat positif.")
+    return tuple(sorted(set(values)))
+
+
+def parse_selection(value, limit):
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        return normalize_indices(value, limit)
+    if not isinstance(value, str) or len(value) > SELECTION_MAX_LENGTH:
+        raise Error("E_INPUT", "Daftar --photos terlalu panjang atau tidak valid.")
+    if value.strip().lower() == "all":
+        return "all"
+    tokens = value.split(",")
+    if len(tokens) > limit:
+        raise selection_error("Jumlah pilihan melebihi max_photos.")
+    indices = set()
+    for token in tokens:
+        match = re.fullmatch(r"\s*([0-9]+)\s*(?:-\s*([0-9]+)\s*)?", token, re.ASCII)
+        if not match:
+            raise Error("E_INPUT", "Gunakan --photos all, 1, atau 1,3,5-7.")
+        first = int(match[1])
+        last = int(match[2]) if match[2] else first
+        if first <= 0 or last < first:
+            raise Error("E_INPUT", "Nomor dan rentang foto harus positif dan berurutan.")
+        if last - first + 1 > limit:
+            raise selection_error("Rentang foto melebihi max_photos.")
+        indices.update(range(first, last + 1))
+        if len(indices) > limit:
+            raise selection_error("Jumlah pilihan melebihi max_photos.")
+    return tuple(sorted(indices))
+
+
+def select_photos(meta, selection, max_photos):
+    total = len(meta.photos)
+    if total > max_photos:
+        raise Error("E_IO", f"Jumlah foto sumber ({total}) melebihi max_photos.")
+    if selection is None or selection == "all":
+        return list(meta.photos)
+    try:
+        indices = normalize_indices(selection, max_photos)
+    except Error as e:
+        raise selection_error(str(e), total) from e
+    if indices[-1] > total:
+        raise selection_error("Nomor foto di luar galeri.", total)
+    return [meta.photos[index - 1] for index in indices]
+
+
+def prepare_selection(meta, cfg, args):
+    selected = select_photos(meta, args.photo_selection, cfg.max_photos)
+    args.selected_photos = [photo.index for photo in selected]
+    if args.photo_output is None:
+        args.photo_output = (
+            "file"
+            if args.photo_selection is not None and len(selected) == 1 and not args.with_audio
+            else "folder"
+        )
+    if args.photo_output == "file" and (len(selected) != 1 or args.with_audio):
+        raise Error("E_FORMAT", "Output file memerlukan satu foto tanpa soundtrack.")
+    validate_album(meta, cfg, args)
+    return selected
 
 
 def verify(path, max_pixels):
@@ -48,20 +126,33 @@ def validate_album(meta, cfg, args):
         raise Error("E_NO_AUDIO", "Soundtrack album tidak tersedia.")
 
 
-def stage(meta, folder, cfg, args, transfer, file_info):
+def stage(meta, folder, cfg, args, transfer, file_info, *, selected=None):
     validate_album(meta, cfg, args)
     binary = ffmpeg.locate(cfg.ffmpeg_path) if args.with_audio else None
     files = []
     remaining = cfg.max_bytes
-    for photo in meta.photos:
+    for photo in meta.photos if selected is None else selected:
         part = folder / "photo.part"
-        transfer(
-            photo.url, part, replace(cfg, max_bytes=remaining), Progress(args.quiet), image=True
-        )
-        extension, width, height = verify(part, cfg.max_image_pixels)
-        path = folder / f"{photo.index:03d}.{extension}"
-        part.rename(path)
-        info = file_info(path) | {"role": "photo", "width": width, "height": height}
+        try:
+            transfer(
+                photo.url, part, replace(cfg, max_bytes=remaining), Progress(args.quiet), image=True
+            )
+            extension, width, height = verify(part, cfg.max_image_pixels)
+            path = folder / f"{photo.index:03d}.{extension}"
+            part.rename(path)
+            info = file_info(path) | {
+                "role": "photo",
+                "index": photo.index,
+                "width": width,
+                "height": height,
+                "extension": extension,
+            }
+        except Error as e:
+            raise Error(e.code, f"Foto {photo.index}: {e}") from e
+        except OSError as e:
+            raise Error(
+                "E_IO", f"Foto {photo.index}: gagal menyimpan atau memeriksa gambar."
+            ) from e
         files.append(info)
         remaining -= info["bytes"]
     if binary:

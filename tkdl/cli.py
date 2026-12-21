@@ -22,6 +22,7 @@ class Parser(argparse.ArgumentParser):
                 "format",
                 "quality",
                 "photo_output",
+                "photo_selection",
                 "output",
                 "name",
                 "provider",
@@ -43,7 +44,10 @@ def parser():
     p.add_argument("--quality", choices=["standard", "hd", "best"])
     p.add_argument("--hd", action="store_true", help="Utamakan HD")
     p.add_argument("--wm", action="store_true", help="Pilih video dengan watermark")
-    p.add_argument("--photo-output", choices=["folder", "zip"])
+    p.add_argument("--photo-output", choices=["file", "folder", "zip"])
+    p.add_argument(
+        "--photos", dest="photo_selection", help="Pilih indeks foto, misalnya 1,3,5-7 atau all"
+    )
     p.add_argument("--with-audio", action="store_true", help="Sertakan soundtrack foto")
     p.add_argument("-o", "--output", help="Folder tujuan")
     p.add_argument("--name", choices=["id", "title"])
@@ -100,12 +104,19 @@ def execute(args):
         if not args.url:
             raise Error("E_INPUT", "Masukkan URL postingan TikTok.")
         if args.preview:
-            return preview.run(args, load(args), thumbnail=getattr(args, "thumbnail", False)), 0
+            return preview.run(
+                args,
+                load(args),
+                thumbnail=getattr(args, "thumbnail", False),
+                gallery_registry=getattr(args, "gallery_registry", None),
+            ), 0
         return run(args, load(args)), 0
     except Error as e:
         result = dict(error="E_PROVIDER" if e.code == "E_EXPIRED" else e.code, message=str(e))
         if hasattr(e, "path"):
             result["path"] = str(e.path)
+        if hasattr(e, "photo_total"):
+            result["photo_total"] = e.photo_total
         return result, e.status
     except (OSError, sqlite3.Error) as e:
         return dict(error="E_IO", message=f"Periksa folder, izin dan ruang disk ({e})."), 4

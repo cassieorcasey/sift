@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -37,6 +38,8 @@ RESULT_FIELDS = {
     "providers_checked",
     "photo_output",
     "photo_count",
+    "photo_total",
+    "selected_photos",
     "audio_included",
     "files",
     "path",
@@ -70,6 +73,9 @@ def request_options(args, cfg):
         "provider_requested": args.provider,
         "providers_enabled": list(cfg.providers_enabled),
         "photo_output": args.photo_output,
+        "selected_photos": getattr(args, "selected_photos", None)
+        if args.format == "photo"
+        else None,
         "with_audio": args.with_audio,
         "name_pattern": cfg.name_pattern,
         "save_meta": args.save_meta,
@@ -155,8 +161,99 @@ def record_from_row(db, row):
         and Path(entry["output_path"]).suffix.lower() == ".zip"
     ):
         entry["photo_output"] = "zip"
+    restore_photo_selection(entry)
     entry["file_status"] = file_status(entry)
     return entry
+
+
+def photo_manifest_matches(entry, selected, *, inferred=False):
+    result, options = entry["result"], entry["options"]
+    saved = result.get("files")
+    if not isinstance(saved, list):
+        return False
+    actual = [item for item in entry["files"] if item["role"] in ("photo", "audio")]
+    fields = ("name", "role", "bytes", "sha256")
+    if len(actual) != len(saved) or any(
+        not isinstance(record, dict)
+        or any(record.get(key) != item[key] for key in fields)
+        or not item["sha256"]
+        or type(item["bytes"]) is not int
+        for item, record in zip(actual, saved)
+    ):
+        return False
+    media = [item for item in actual if item["role"] == "photo"]
+    sound = [item for item in actual if item["role"] == "audio"]
+    count = len(selected)
+    if (
+        len(media) != count
+        or actual[:count] != media
+        or len(sound) != int(bool(result.get("audio_included")))
+        or bool(result.get("audio_included")) != bool(options.get("with_audio"))
+        or (sound and sound[0]["name"] != "audio.mp3")
+    ):
+        return False
+    if entry["photo_output"] == "file":
+        if inferred or count != 1 or sound or media[0]["name"] != Path(entry["output_path"]).name:
+            return False
+    elif entry["photo_output"] in ("folder", "zip"):
+        if any(
+            not re.fullmatch(rf"{index:03d}\.(jpg|png|webp)", item["name"])
+            for index, item in zip(selected, media)
+        ):
+            return False
+    else:
+        return False
+    if not inferred and any(record.get("index") != index for record, index in zip(saved, selected)):
+        return False
+    return True
+
+
+def restore_photo_selection(entry):
+    if entry["output_format"] != "photo":
+        return
+    result, options = entry["result"] or {}, entry["options"] or {}
+    entry["photo_total"] = result.get("photo_total")
+    entry["photo_count"] = result.get("photo_count")
+    entry["audio_included"] = result.get("audio_included")
+    entry["selected_photos"] = None
+    entry["selection_inferred"] = False
+    if entry["legacy"] or not result or not options:
+        return
+    selected = options.get("selected_photos")
+    if selected is not None:
+        total = result.get("photo_total")
+        if (
+            isinstance(selected, list)
+            and selected
+            and type(total) is int
+            and total > 0
+            and all(type(i) is int and 1 <= i <= total for i in selected)
+            and selected == sorted(set(selected)) == result.get("selected_photos")
+            and len(selected) == result.get("photo_count")
+            and photo_manifest_matches(entry, selected)
+        ):
+            entry["selected_photos"] = selected
+        return
+    # Basalt 1.2 wrote complete albums, but only a complete, ordered manifest proves that.
+    count = result.get("photo_count")
+    if (
+        "photo_total" in result
+        or "selected_photos" in result
+        or entry["photo_output"] not in ("folder", "zip")
+        or type(count) is not int
+        or count <= 0
+        or count > len(entry["files"])
+    ):
+        return
+    selected = list(range(1, count + 1))
+    if not photo_manifest_matches(entry, selected, inferred=True):
+        return
+    options["selected_photos"] = selected
+    for index, item in zip(selected, result["files"]):
+        item["index"] = index
+        item["extension"] = Path(item["name"]).suffix.lstrip(".")
+    result.update(photo_total=count, selected_photos=selected)
+    entry.update(photo_total=count, selected_photos=selected, selection_inferred=True)
 
 
 def validate_list(search=None, output_format=None, limit=None, offset=None):

@@ -87,6 +87,19 @@ def previous_downloads(db, meta, cfg, args):
                 "bytes": entry["bytes"],
                 "legacy": entry["legacy"],
                 "quality_status": (entry["result"] or {}).get("quality_status"),
+                "provider": entry["provider"],
+                "selected_photos": entry.get("selected_photos"),
+                "photo_total": entry.get("photo_total"),
+                "photo_output": entry["photo_output"],
+                "audio_included": entry.get("audio_included"),
+                "selection_inferred": entry.get("selection_inferred", False),
+                "options": entry["options"],
+                "root_matches": bool(entry["output_root"])
+                and (
+                    history.normalized(entry["output_root"])
+                    == history.normalized(history.output_root(cfg.output_dir))
+                ),
+                "metadata_available": any(item["role"] == "metadata" for item in entry["files"]),
             }
         )
     return records
@@ -113,8 +126,27 @@ def source_candidates(meta, args):
     return candidates
 
 
-def run(args, cfg, *, thumbnail=False):
+def gallery_thumbnails(snapshot, indices, timeout):
+    images = photos.select_photos(snapshot.meta, indices, len(snapshot.meta.photos))
+    result = []
+    for photo in images:
+        try:
+            thumbnail = thumbnail_data(photo.url, timeout)
+        except (Error, OSError, ValueError, SyntaxError, requests.RequestException):
+            thumbnail = None
+        result.append(
+            {
+                "index": photo.index,
+                "thumbnail": thumbnail,
+                "status": "available" if thumbnail else "unavailable",
+            }
+        )
+    return {"gallery_id": snapshot.gallery_id, "photos": result}
+
+
+def run(args, cfg, *, thumbnail=False, gallery_registry=None):
     args = copy(args)
+    args.photo_selection = photos.parse_selection(args.photo_selection, cfg.max_photos)
     validate_options(args)
     url, media_id, _ = resolve(args.url, cfg.timeout_read)
     checked, failures = [], []
@@ -124,6 +156,8 @@ def run(args, cfg, *, thumbnail=False):
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
+        if args.photo_selection is not None:
+            stream = iter(())
         chosen = None
         candidates = []
         variants_available = []
@@ -142,23 +176,32 @@ def run(args, cfg, *, thumbnail=False):
             )
             try:
                 if args.format == "photo":
-                    photos.validate_album(meta, cfg, args)
+                    photo_args = copy(args)
+                    photos.prepare_selection(meta, cfg, photo_args)
                 plan = source_candidates(meta, args)
                 if not plan:
                     raise Error("E_PROVIDER", "Provider tidak menyediakan varian yang diminta.")
             except Error as e:
+                if args.photo_selection is not None:
+                    raise
                 failures.append((meta.provider, e))
                 continue
             if chosen is None:
                 chosen = meta
+                if args.format == "photo":
+                    args = photo_args
             candidates.extend(plan)
             if args.format != "mp4" or args.quality == "standard":
                 break
         if chosen is None:
             raise unavailable(failures)
         ext = args.format
+        base = stem(chosen, cfg.name_pattern)
+        single = args.format == "photo" and args.photo_output == "file"
         if args.format == "photo":
             ext = "zip" if args.photo_output == "zip" else ""
+            if single:
+                base += f"-{args.selected_photos[0]:03d}"
         folder = Path(history.output_root(cfg.output_dir))
         result = {
             "operation": "preview",
@@ -180,6 +223,10 @@ def run(args, cfg, *, thumbnail=False):
             "audio_available": audio_available,
             "audio_extraction_unverified": chosen.media_type == "video",
             "photo_count": len(chosen.photos),
+            "photo_total": len(chosen.photos),
+            "selected_photos": getattr(args, "selected_photos", None),
+            "selected_photo_count": len(getattr(args, "selected_photos", [])),
+            "photo_output": args.photo_output,
             "photos": [
                 {"index": photo.index, "width_hint": photo.width, "height_hint": photo.height}
                 for photo in chosen.photos
@@ -194,9 +241,9 @@ def run(args, cfg, *, thumbnail=False):
             "path": str(
                 destination(
                     folder,
-                    stem(chosen, cfg.name_pattern),
+                    base,
                     ext,
-                    args.save_meta and args.format != "photo",
+                    args.save_meta and (args.format != "photo" or single),
                 )
             ),
             "path_is_estimate": True,
@@ -204,9 +251,14 @@ def run(args, cfg, *, thumbnail=False):
             "thumbnail": None,
             "warnings": [],
         }
+        if single:
+            result["extension_pending"] = True
         if failures:
             result["warnings"].append("PREVIEW_PARTIAL: Sebagian sumber tidak tersedia.")
-    if thumbnail:
+    if gallery_registry is not None and result["format"] == "photo":
+        snapshot = gallery_registry.create(url, chosen)
+        result.update(gallery_id=snapshot.gallery_id, gallery_expires_in=gallery_registry.ttl)
+    elif thumbnail:
         result["thumbnail"] = get_thumbnail(chosen, cfg.timeout_read)
         if not result["thumbnail"]:
             result["warnings"].append("THUMBNAIL_UNAVAILABLE: Pratinjau gambar tidak tersedia.")

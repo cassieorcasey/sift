@@ -1,6 +1,6 @@
-# Sift · Basalt 1.2.0
+# Sift · Basalt 1.3.0
 
-Simpan foto, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal, dengan riwayat permanen, pratinjau dan deteksi hasil identik. Nama perintah `sift` dan `tkdl` setara.
+Simpan satu atau beberapa foto pilihan, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal, dengan galeri foto, riwayat permanen, pratinjau dan deteksi hasil identik. Nama perintah `sift` dan `tkdl` setara.
 
 ## Mulai di Windows
 
@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\sift --web
 ```
 
-Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. Gunakan **Pratinjau** untuk melihat metadata dan riwayat terkait, atau **Unduh** langsung. File tersimpan di `~/Downloads/tkdl`. Bagian **Riwayat** tetap tersedia setelah halaman dimuat ulang. Server hanya menerima koneksi lokal dan memproses maksimal dua operasi berat bersamaan. Tekan Ctrl+C untuk berhenti.
+Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. **Pratinjau** membuka metadata atau galeri foto. Untuk postingan foto, pilih satu atau beberapa foto sebelum mengunduh, lalu tentukan File, Folder atau ZIP. Tindakan Pilih semua dan Hapus pilihan tersedia di galeri. File tersimpan di `~/Downloads/tkdl`. Bagian **Riwayat** tetap tersedia setelah halaman dimuat ulang. Server hanya menerima koneksi lokal dan memproses maksimal dua operasi berat bersamaan. Tekan Ctrl+C untuk berhenti.
 
 Jika memakai pipx, jalankan `pipx install ".[audio]"`. Pillow terpasang otomatis untuk verifikasi foto JPEG, PNG dan WebP. Mode Best memerlukan ffprobe dari distribusi FFmpeg penuh. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
 
@@ -29,6 +29,12 @@ $photoUrl = 'https://www.tiktok.com/@nama/photo/1234567890123456789' # ganti den
 .\.venv\Scripts\sift $url --quality best --json
 .\.venv\Scripts\sift $url -f mp3 --title -o .\audio
 .\.venv\Scripts\sift $photoUrl
+.\.venv\Scripts\sift $photoUrl --photos 3
+.\.venv\Scripts\sift $photoUrl --photos 1,3,5-7
+.\.venv\Scripts\sift $photoUrl --photos 2,4 --photo-output zip
+.\.venv\Scripts\sift $photoUrl --photos 4 --with-audio --photo-output folder
+.\.venv\Scripts\sift $photoUrl --photos all
+.\.venv\Scripts\sift $photoUrl --photos 1,3 --dry-run --json
 .\.venv\Scripts\sift $photoUrl -f photo --photo-output zip --with-audio --save-meta
 .\.venv\Scripts\sift $photoUrl -f mp3
 .\.venv\Scripts\tkdl $url --provider tiktokio --no-cache
@@ -46,7 +52,8 @@ URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t
 | `-f`, `--format auto\|mp4\|mp3\|photo` | Auto mengenali jenis postingan. MP3 memakai audio langsung atau mengekstrak trek video. FFmpeg mengodekan MP3 pada 192 kbps. |
 | `--quality standard\|hd\|best`, `--hd` | Standard default. HD mengutamakan video terverifikasi dengan sisi terpendek ≥ 720 piksel. Best membandingkan sumber yang dapat diakses dari provider aktif. `--hd` setara dengan `--quality hd`. |
 | `--wm` | Filter varian dengan watermark. Default memilih varian tanpa watermark yang tersedia pada provider. |
-| `--photo-output folder\|zip`, `--with-audio` | Simpan album dalam folder (default) atau ZIP sesuai urutan, dengan soundtrack MP3 opsional. |
+| `--photos all\|1\|1,3,5-7` | Pilih nomor foto sesuai indeks sumber. Urutan dan duplikat indeks dinormalisasi. Tanpa opsi ini, CLI tetap mengunduh seluruh album. |
+| `--photo-output file\|folder\|zip`, `--with-audio` | Simpan satu foto sebagai file asli, beberapa foto sebagai folder, atau arsip ZIP pilihan. Soundtrack memerlukan folder atau ZIP. |
 | `-o`, `--output DIR` | Ganti folder tujuan. |
 | `--name id\|title`, `--title` | Nama standar `author-id.ext`. Judul dibersihkan dan dibatasi 60 karakter. Nama kosong atau terlarang kembali ke standar. Tabrakan menambah `-1`, `-2`, dst. |
 | `--provider auto\|tikwm\|tiktokio` | Otomatis mencoba TikWM lalu TikTokio jika layanan gagal. Pilihan eksplisit mengabaikan breaker. |
@@ -68,11 +75,13 @@ Hasil melaporkan resolusi, FPS, bitrate stream, codec, ukuran sumber, provider d
 
 ### Album foto
 
-Foto disimpan menggunakan format media asli yang telah diverifikasi, dengan nama `001.jpg`, `002.webp`, dan seterusnya berdasarkan urutan postingan. Jika soundtrack diminta, seluruh foto dan audio harus berhasil disiapkan sebelum album dipublikasikan. Jika nama telah digunakan, Sift menambah akhiran angka. Folder dengan penanda `.sift-incomplete` dilaporkan sebagai hasil terputus.
+Foto disimpan menggunakan format JPEG, PNG atau WebP asli yang telah diverifikasi. Pilihan `--photos 1,3,5` mempertahankan nomor sumber pada nama anggota, seperti `001.jpg`, `003.webp`, dan `005.png`. Pemilihan eksplisit satu foto tanpa soundtrack menghasilkan file langsung, misalnya `demo-123456-003.jpg`. Pemilihan lebih dari satu foto menggunakan folder secara default. ZIP tersedia melalui opsi eksplisit. Perintah lama tanpa `--photos` tetap menghasilkan folder album lengkap.
+
+Jika soundtrack diminta, seluruh foto pilihan dan audio harus berhasil disiapkan sebelum album dipublikasikan. Jika nama telah digunakan, Sift menambah akhiran angka. Folder dengan penanda `.sift-incomplete` dilaporkan sebagai hasil terputus. Galeri web memakai snapshot provider yang berlaku sepuluh menit. Perbarui pratinjau jika galeri kedaluwarsa atau daftar URL foto berubah.
 
 ### Riwayat, preview dan duplikat
 
-Riwayat menyimpan satu entri per hasil, termasuk anggota album, opsi unduhan, snapshot kualitas, ukuran dan hash. Cari judul, kreator, ID atau nama file. Status lokal pada daftar didasarkan pada tipe dan ukuran file. Gunakan verifikasi detail untuk memeriksa SHA-256 aktual. Record unduhan Basalt 1.0 dan 1.1 yang belum mempunyai metadata lengkap tampil sebagai Legacy per file.
+Riwayat menyimpan satu entri per hasil, termasuk indeks foto terpilih, jumlah foto sumber, bentuk output, opsi unduhan, snapshot kualitas, ukuran dan hash. Cari judul, kreator, ID atau nama file. Status lokal pada daftar didasarkan pada tipe dan ukuran file. Gunakan verifikasi detail untuk memeriksa SHA-256 aktual. Record unduhan Basalt 1.0 dan 1.1 yang belum mempunyai metadata lengkap tampil sebagai Legacy per file. Album 1.2.0 dengan manifest lengkap dapat dikenali sebagai seluruh postingan.
 
 Auto mengikuti mode kualitas saat ini, lalu menggunakan hasil lokal terverifikasi jika konten, format, opsi dan tujuan sesuai. Reuse menghemat transfer dengan memverifikasi hasil lama terlebih dahulu. Reuse Best menggunakan snapshot kualitas unduhan terdahulu. Keep menerbitkan file baru dengan suffix. Hasil yang dipakai kembali menyertakan `history_id`, `download_status: reused` dan path asal.
 
@@ -114,7 +123,7 @@ Gunakan `TKDL_FFMPEG_PATH` dan `TKDL_FFPROBE_PATH` untuk menentukan biner secara
 .\.venv\Scripts\ruff check tkdl tests
 ```
 
-Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Atur `TKDL_LIVE_PHOTO_URL` ke tautan foto publik yang diizinkan untuk mengaktifkan tes kontrak album live. Fixture foto TikWM dan TikTokio berasal dari respons aktual yang telah disamarkan. Lihat [hasil validasi Basalt 1.2.0](docs/validation-1.2.0.md).
+Tes default memakai fixture dan loopback. Tes live mengakses kedua layanan untuk memeriksa kontrak metadata. Atur `TKDL_LIVE_PHOTO_URL` ke tautan foto publik yang diizinkan untuk mengaktifkan tes kontrak album live. Fixture foto TikWM dan TikTokio berasal dari respons aktual yang telah disamarkan. Lihat [hasil validasi Basalt 1.3.0](docs/validation-1.3.0.md).
 
 ## Penggunaan
 

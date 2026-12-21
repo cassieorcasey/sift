@@ -3,16 +3,18 @@ import sqlite3
 import sys
 from argparse import Namespace
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer as HTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from . import cache, history
+from . import cache, gallery, history
+from . import preview as preview_service
 from .cli import execute
 from .config import load
 from .duplicates import POLICIES
 from .models import Error
-from .photos import incomplete_folders
+from .photos import incomplete_folders, normalize_indices, select_photos
 
 
 def media_options(data, default, *, preview=False):
@@ -20,7 +22,12 @@ def media_options(data, default, *, preview=False):
         raise ValueError
     legacy = "mode" in data
     if legacy:
-        if "format" in data or data["mode"] not in ("mp4", "hd", "wm", "mp3"):
+        if (
+            "format" in data
+            or data["mode"] not in ("mp4", "hd", "wm", "mp3")
+            or "photos" in data
+            or "gallery_id" in data
+        ):
             raise ValueError
     else:
         allowed = {
@@ -34,12 +41,14 @@ def media_options(data, default, *, preview=False):
             "provider",
             "name",
             "save_meta",
+            "photos",
+            "gallery_id",
         }
         if (
             data.keys() - allowed
             or data.get("format") not in ("auto", "mp4", "mp3", "photo")
             or ("quality" in data and data["quality"] not in ("standard", "hd", "best"))
-            or ("photo_output" in data and data["photo_output"] not in ("folder", "zip"))
+            or ("photo_output" in data and data["photo_output"] not in ("file", "folder", "zip"))
             or ("provider" in data and data["provider"] not in ("auto", "tikwm", "tiktokio"))
             or ("name" in data and data["name"] not in ("id", "title"))
             or any(
@@ -59,6 +68,18 @@ def media_options(data, default, *, preview=False):
     if preview:
         args.dry_run = False
     args.duplicate = data.get("duplicate", "auto")
+    args.photo_selection = None
+    args.gallery_snapshot = None
+    if "photos" in data or "gallery_id" in data:
+        if (
+            preview
+            or not valid_gallery_id(data.get("gallery_id"))
+            or data.get("format") not in ("auto", "photo")
+            or not isinstance(data.get("photos"), list)
+            or any(type(index) is not int or index <= 0 for index in data["photos"])
+        ):
+            raise ValueError
+        args.photo_selection = data["photos"]
     if legacy:
         args.format = "mp3" if data["mode"] == "mp3" else "mp4"
         args.hd = data["mode"] == "hd"
@@ -78,20 +99,47 @@ def media_options(data, default, *, preview=False):
     return args
 
 
+def valid_gallery_id(value):
+    return isinstance(value, str) and 0 < len(value) <= 128
+
+
+def error_response(error):
+    result = {"error": error.code, "message": str(error)}
+    if hasattr(error, "photo_total"):
+        result["photo_total"] = error.photo_total
+    status = {
+        "E_GALLERY_STALE": 409,
+        "E_HISTORY_NOT_FOUND": 404,
+        "E_SELECTION": 422,
+        "E_INPUT": 400,
+        "E_BUSY": 429,
+    }.get(error.code, 422)
+    return status, result
+
+
+class ThreadingHTTPServer(HTTPServer):
+    def __init__(self, *args, **kwargs):
+        self.gallery_registry = gallery.GalleryRegistry()
+        super().__init__(*args, **kwargs)
+
+
 class Handler(BaseHTTPRequestHandler):
     workers = BoundedSemaphore(2)
 
     def reply(self, status, body, mime="application/json"):
-        self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-        )
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # The browser may cancel a stale thumbnail request.
 
     def json_reply(self, status, result):
         self.reply(status, json.dumps(result).encode("utf-8"))
@@ -111,7 +159,13 @@ class Handler(BaseHTTPRequestHandler):
             or self.headers.get_content_type() != "application/json"
         ):
             return self.send_error(403)
-        if self.path not in ("/download", "/preview", "/history", "/history/detail"):
+        if self.path not in (
+            "/download",
+            "/preview",
+            "/gallery/thumbnails",
+            "/history",
+            "/history/detail",
+        ):
             return self.send_error(404)
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -122,6 +176,28 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if self.path in ("/download", "/preview"):
                 args = media_options(data, self.server.options, preview=self.path == "/preview")
+                if self.path == "/preview":
+                    args.gallery_registry = self.server.gallery_registry
+                elif args.photo_selection is not None:
+                    args.gallery_snapshot = self.server.gallery_registry.get(data["gallery_id"])
+                    args.photo_selection = [
+                        photo.index
+                        for photo in select_photos(
+                            args.gallery_snapshot.meta, args.photo_selection, load(args).max_photos
+                        )
+                    ]
+                heavy = True
+            elif self.path == "/gallery/thumbnails":
+                if (
+                    data.keys() != {"gallery_id", "indices"}
+                    or not valid_gallery_id(data["gallery_id"])
+                    or not isinstance(data["indices"], list)
+                    or not 1 <= len(data["indices"]) <= gallery.THUMBNAIL_BATCH
+                    or any(type(index) is not int or index <= 0 for index in data["indices"])
+                ):
+                    raise ValueError
+                snapshot = self.server.gallery_registry.get(data["gallery_id"])
+                indices = normalize_indices(data["indices"], gallery.THUMBNAIL_BATCH)
                 heavy = True
             elif self.path == "/history":
                 if data.keys() - {"search", "format", "limit", "offset"} or any(
@@ -138,16 +214,31 @@ class Handler(BaseHTTPRequestHandler):
                 entry_id = data.get("id")
                 history.validate_detail(entry_id)
                 heavy = data.get("verify", False)
-        except (ValueError, RecursionError, Error):
+        except Error as e:
+            return self.json_reply(*error_response(e))
+        except (ValueError, RecursionError):
             return self.json_reply(
                 400, {"error": "E_INPUT", "message": "Periksa parameter permintaan."}
+            )
+        except OSError:
+            return self.json_reply(
+                500, {"error": "E_IO", "message": "Konfigurasi tidak dapat dibaca."}
             )
         if heavy and not self.workers.acquire(False):
             return self.json_reply(429, {"message": "Dua operasi aktif. Coba lagi nanti."})
         try:
             if self.path in ("/download", "/preview"):
                 result, status = execute(args)
-                return self.json_reply(422 if status else 200, result)
+                http_status = (
+                    409 if result.get("error") == "E_GALLERY_STALE" else 422 if status else 200
+                )
+                return self.json_reply(http_status, result)
+            if self.path == "/gallery/thumbnails":
+                with self.server.gallery_registry.thumbnail_batch(snapshot):
+                    result = preview_service.gallery_thumbnails(
+                        snapshot, indices, load(self.server.options).timeout_read
+                    )
+                return self.json_reply(200, result)
             with closing(cache.connect()) as db:
                 if self.path == "/history":
                     result = history.list_entries(db, *query)
@@ -155,10 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = history.detail(db, entry_id, heavy)
             return self.json_reply(200, result)
         except Error as e:
-            return self.json_reply(
-                404 if e.code == "E_HISTORY_NOT_FOUND" else 400,
-                {"error": e.code, "message": str(e)},
-            )
+            return self.json_reply(*error_response(e))
         except (sqlite3.Error, OSError):
             return self.json_reply(500, {"error": "E_IO", "message": "Riwayat tidak dapat dibaca."})
         finally:

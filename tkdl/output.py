@@ -61,9 +61,13 @@ def emit(result, json_mode, quiet):
                 )
         if result.get("photo_count"):
             print(
-                f"{result['photo_count']} foto · {result['photo_output']}"
+                f"{result['photo_count']} dari {result.get('photo_total', result['photo_count'])} foto · {result['photo_output']}"
                 + (" · audio MP3" if result["audio_included"] else "")
             )
+            if result.get("selected_photos"):
+                print("  Indeks", ", ".join(map(str, result["selected_photos"])))
+            if result.get("extension_pending"):
+                print("  Ekstensi gambar ditentukan setelah transfer.")
         for warning in result.get("warnings", []):
             print(warning, file=sys.stderr)
 
@@ -81,6 +85,17 @@ def emit_history(result):
         )
         print(f"  {entry['author'] or '?'} · {entry['bytes'] or 0:,} byte · {stamp}")
         print(f"  {entry['output_path']}")
+        if entry["output_format"] == "photo":
+            selected = entry.get("selected_photos")
+            if selected:
+                print(
+                    f"  {len(selected)} dari {entry['photo_total']} foto · {entry['photo_output']}"
+                    + (" · Seluruh postingan" if entry.get("selection_inferred") else "")
+                )
+                if result["operation"] == "history_detail":
+                    print("  Indeks", ", ".join(map(str, selected)))
+            else:
+                print("  Pilihan foto tidak diketahui.")
         if result["operation"] == "history_detail":
             snapshot = entry.get("result") or {}
             if snapshot.get("quality"):
@@ -104,6 +119,17 @@ def emit_preview(result):
         print(
             f"{result['photo_count']} foto · soundtrack {'tersedia' if result['audio_available'] else 'tidak tersedia'}"
         )
+        for photo in result["photos"]:
+            hint = ""
+            if photo["width_hint"] and photo["height_hint"]:
+                hint = f" · {photo['width_hint']} × {photo['height_hint']} (metadata)"
+            print(f"  Foto {photo['index']}{hint}")
+        if result.get("selected_photos"):
+            print(
+                "Pilihan",
+                ", ".join(map(str, result["selected_photos"])),
+                f"· {result['photo_output']}",
+            )
     elif result["duration_s"] is not None:
         print(f"Durasi {result['duration_s']} detik")
     print("Format", ", ".join(result["formats_available"]))
@@ -115,6 +141,8 @@ def emit_preview(result):
             hint = f" · {candidate['width_hint']} × {candidate['height_hint']} (metadata)"
         print(f"  {candidate['provider']} · {candidate['variant']}{hint}")
     print("Perkiraan output", result["path"])
+    if result.get("extension_pending"):
+        print("Ekstensi gambar ditentukan setelah transfer.")
     for entry in result["previous_downloads"]:
         previous_quality = (
             " · kualitas terdahulu partial" if entry.get("quality_status") == "partial" else ""

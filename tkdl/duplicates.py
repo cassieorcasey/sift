@@ -44,6 +44,10 @@ def matches_request(entry, meta, cfg, args, *, legacy=False):
     ext = args.format
     if args.format == "photo":
         ext = "zip" if args.photo_output == "zip" else ""
+        if args.photo_output == "file":
+            ext = Path(entry["output_path"]).suffix.lower().lstrip(".")
+            if ext not in ("jpg", "png", "webp"):
+                return False
     if entry["legacy"]:
         return (
             legacy
@@ -60,6 +64,11 @@ def matches_request(entry, meta, cfg, args, *, legacy=False):
         return False
     if args.provider != "auto" and entry["provider"] != args.provider:
         return False
+    if args.format == "photo":
+        if not entry.get("selected_photos") or entry["selected_photos"] != args.selected_photos:
+            return False
+        if args.photo_selection is not None and entry["provider"] != meta.provider:
+            return False
     if args.save_meta and (
         not previous.get("save_meta")
         or not any(item["role"] == "metadata" for item in entry["files"])
@@ -68,7 +77,10 @@ def matches_request(entry, meta, cfg, args, *, legacy=False):
     stored_meta = SimpleNamespace(
         id=entry["media_id"], title=entry["title"] or "", author=entry["author"] or ""
     )
-    return same_name(entry["output_path"], stem(stored_meta, cfg.name_pattern), ext)
+    base = stem(stored_meta, cfg.name_pattern)
+    if args.format == "photo" and args.photo_output == "file":
+        base += f"-{args.selected_photos[0]:03d}"
+    return same_name(entry["output_path"], base, ext)
 
 
 def find(db, meta, cfg, args, content_digest=None):
@@ -98,7 +110,16 @@ def manifest_digest(entry):
         media = [item for item in entry["files"] if item["role"] in ("photo", "audio")]
         if not media or any(not item["sha256"] for item in media):
             return None
-        digest = album_fingerprint(media)
+        if entry["photo_output"] == "file":
+            if (
+                len(media) != 1
+                or media[0]["role"] != "photo"
+                or media[0]["sha256"] != entry["sha256"]
+            ):
+                return None
+            digest = media[0]["sha256"]
+        else:
+            digest = album_fingerprint(media)
         if entry["photo_output"] == "zip":
             archive = [item for item in entry["files"] if item["role"] == "archive"]
             if len(archive) != 1 or archive[0]["sha256"] != entry["sha256"]:

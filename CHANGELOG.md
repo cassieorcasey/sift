@@ -1,5 +1,15 @@
 # Riwayat rilis Sift
 
+## Basalt 1.3.0 (1.3.0)
+
+- Selective Photo Download melalui opsi CLI `--photos` dan galeri checkbox di web, termasuk Pilih semua dan Hapus pilihan.
+- File JPEG/PNG/WebP tunggal, folder subset atau ZIP pilihan dengan indeks sumber, byte asli, dimensi dan SHA-256 terjaga.
+- Snapshot galeri per provider dengan TTL, thumbnail yang dimuat bertahap, dan penanganan katalog stale.
+- Riwayat dan duplicate detection mempertimbangkan indeks foto, bentuk output dan manifest. Album lengkap Basalt 1.2.0 tetap dapat dikenali.
+- Soundtrack, sidecar, preview, dry-run dan payload lama tetap didukung.
+
+Lihat [hasil validasi Basalt 1.3.0](docs/validation-1.3.0.md).
+
 ## Basalt 1.2.0 (1.2.0)
 
 - Download History persisten di CLI dan web, dengan pencarian, filter format, pagination, detail anggota dan verifikasi SHA-256.

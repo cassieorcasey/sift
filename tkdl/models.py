@@ -6,7 +6,9 @@ class Error(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
-        self.status = {"E_INPUT": 2, "E_FORMAT": 2, "E_IO": 4, "E_FFMPEG": 5}.get(code, 3)
+        self.status = {"E_INPUT": 2, "E_FORMAT": 2, "E_SELECTION": 2, "E_IO": 4, "E_FFMPEG": 5}.get(
+            code, 3
+        )
 
 
 class ProviderError(Error):

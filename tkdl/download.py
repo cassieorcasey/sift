@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-from . import cache, duplicates, ffmpeg, history, photos, providers, quality
+from . import cache, duplicates, ffmpeg, gallery, history, photos, providers, quality
 from .history import file_info
 from .http import media_request as request
 from .models import Error, MediaMeta, Variant, VideoQuality
@@ -114,8 +114,9 @@ def publication_error(path, error):
     return failure
 
 
-def publish_file(db, meta, part, folder, base, cfg, args, result):
-    info = file_info(part)
+def publish_file(db, meta, part, folder, base, cfg, args, result, *, photo_info=None):
+    info = photo_info or file_info(part)
+    extension = photo_info["extension"] if photo_info else args.format
     with duplicates.publication_lock(meta.id, folder):
         existing = duplicates.find(db, meta, cfg, args, info["sha256"])
         if existing:
@@ -123,7 +124,7 @@ def publish_file(db, meta, part, folder, base, cfg, args, result):
                 existing, args, "content_identical", result["canonical_url"]
             )
         while True:
-            path = destination(folder, base, args.format, args.save_meta)
+            path = destination(folder, base, extension, args.save_meta)
             try:
                 publish(part, path)
                 break
@@ -131,7 +132,10 @@ def publish_file(db, meta, part, folder, base, cfg, args, result):
                 continue
         result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
         duplicates.downloaded_result(result, args)
-        members = [info | {"name": path.name, "role": "video" if args.format == "mp4" else "audio"}]
+        role = "photo" if photo_info else "video" if args.format == "mp4" else "audio"
+        members = [info | {"name": path.name, "role": role}]
+        if photo_info:
+            result["files"] = list(members)
         try:
             if args.save_meta:
                 side = part.with_name("meta.part")
@@ -153,7 +157,13 @@ def refresh(db, url, meta, cfg, args):
         cache.discard(db, meta.id, meta.provider)
     updated = providers.fetch_one(db, url, meta.id, cfg, args, meta.provider, refresh=True)
     if updated.media_type != meta.media_type:
+        if args.photo_selection is not None:
+            raise gallery.stale()
         raise Error("E_PROVIDER", "Jenis postingan berubah saat penyegaran metadata.")
+    if args.photo_selection is not None and tuple(photo.url for photo in updated.photos) != tuple(
+        photo.url for photo in meta.photos
+    ):
+        raise gallery.stale("Daftar foto sumber berubah. Perbarui pratinjau sebelum memilih ulang.")
     return updated
 
 
@@ -229,22 +239,48 @@ def save_single(db, url, meta, cfg, args, folder, binary, probe_binary, checked)
 
 
 def save_album(db, url, meta, cfg, args, folder, checked):
-    photos.validate_album(meta, cfg, args)
+    args = copy(args)
+    selected = photos.prepare_selection(meta, cfg, args)
     base = stem(meta, cfg.name_pattern)
     result = result_for(url, meta, args, "photo") | {
         "photo_output": args.photo_output,
-        "photo_count": len(meta.photos),
+        "photo_total": len(meta.photos),
+        "selected_photos": args.selected_photos,
+        "photo_count": len(selected),
         "audio_included": args.with_audio,
         "providers_checked": list(checked),
     }
+    single = args.photo_output == "file"
+    if single:
+        base += f"-{selected[0].index:03d}"
     ext = "zip" if args.photo_output == "zip" else ""
     if args.dry_run:
-        return result | {"path": str(destination(folder, base, ext, False))}
+        result["path"] = str(destination(folder, base, ext, single and args.save_meta))
+        if single:
+            result["extension_pending"] = True
+        return result
+    if args.duplicate == "reuse":
+        with duplicates.publication_lock(meta.id, folder):
+            existing = duplicates.find(db, meta, cfg, args)
+            if existing:
+                return duplicates.reused_result(existing, args, "previous_verified", url)
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix=".tkdl-") as tmp:
         staging = Path(tmp)
-        files = photos.stage(meta, staging, cfg, args, transfer, file_info)
+        files = photos.stage(meta, staging, cfg, args, transfer, file_info, selected=selected)
         result.update(files=files, bytes=sum(f["bytes"] for f in files), sha256=None)
+        if single:
+            return publish_file(
+                db,
+                meta,
+                staging / files[0]["name"],
+                folder,
+                base,
+                cfg,
+                args,
+                result,
+                photo_info=files[0],
+            )
         content_digest = duplicates.album_fingerprint(files)
         duplicates.downloaded_result(result, args)
         members = list(files)
@@ -326,6 +362,8 @@ def validate_options(args, media_type=None):
     if args.hd:
         args.quality = "hd"
     if media_type:
+        if args.photo_selection is not None and media_type != "photo":
+            raise Error("E_INPUT", "--photos hanya berlaku untuk postingan foto.")
         if args.format == "auto":
             args.format = "photo" if media_type == "photo" else "mp4"
         if (args.format == "photo" and media_type != "photo") or (
@@ -341,11 +379,11 @@ def validate_options(args, media_type=None):
         raise Error("E_INPUT", "Kualitas dan watermark hanya berlaku untuk MP4.")
     if args.format not in ("auto", "photo") and (args.photo_output is not None or args.with_audio):
         raise Error("E_INPUT", "Output dan soundtrack album hanya berlaku untuk foto.")
+    if args.format not in ("auto", "photo") and args.photo_selection is not None:
+        raise Error("E_INPUT", "--photos hanya berlaku untuk foto.")
     if media_type:
         if args.format == "mp4":
             args.quality = args.quality or "standard"
-        elif args.format == "photo":
-            args.photo_output = args.photo_output or "folder"
 
 
 def metadata_stream(db, url, media_id, cfg, args, checked, failures):
@@ -560,9 +598,13 @@ def single_operation(db, url, metas, cfg, args, folder, binary, probe_binary, ch
                         try:
                             meta = refresh(db, url, meta, cfg, args)
                         except Error as refresh_error:
+                            if args.photo_selection is not None:
+                                raise
                             e = refresh_error
                         else:
                             continue
+                if args.photo_selection is not None:
+                    raise
                 if args.format not in ("photo", "mp3"):
                     raise
                 failures.append((meta.provider, e))
@@ -572,8 +614,16 @@ def single_operation(db, url, metas, cfg, args, folder, binary, probe_binary, ch
 
 def run(args, cfg):
     args = copy(args)
+    args.photo_selection = photos.parse_selection(args.photo_selection, cfg.max_photos)
     validate_options(args)
     url, media_id, _hint = resolve(args.url, cfg.timeout_read)
+    snapshot = getattr(args, "gallery_snapshot", None)
+    if snapshot is not None:
+        snapshot.validate(url, media_id, args.provider)
+        if args.photo_selection is None or args.format not in ("auto", "photo"):
+            raise Error("E_INPUT", "Pilih foto dari galeri sebelum mengunduh.")
+        if args.provider == "auto" and snapshot.provider not in cfg.providers_enabled:
+            raise gallery.stale("Provider galeri tidak aktif. Perbarui pratinjau.")
     binary = (
         ffmpeg.locate(cfg.ffmpeg_path)
         if (args.format == "mp3" and not args.dry_run and args.duplicate != "reuse")
@@ -583,12 +633,19 @@ def run(args, cfg):
     checked, failures = [], []
     incomplete = photos.incomplete_folders(folder)
     with closing(cache.connect(args.dry_run)) as db:
-        metas = metadata_stream(db, url, media_id, cfg, args, checked, failures)
-        first = next(metas, None)
+        if snapshot is None:
+            metas = metadata_stream(db, url, media_id, cfg, args, checked, failures)
+            first = next(metas, None)
+        else:
+            checked.append(snapshot.provider)
+            metas = iter(())
+            first = snapshot.meta
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
-        if args.duplicate == "reuse" and not args.dry_run:
+        if args.photo_selection is not None:
+            metas = iter(())
+        if args.format != "photo" and args.duplicate == "reuse" and not args.dry_run:
             with duplicates.publication_lock(media_id, folder):
                 existing = duplicates.find(db, first, cfg, args)
                 if existing:
