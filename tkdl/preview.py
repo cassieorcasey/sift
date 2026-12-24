@@ -8,7 +8,7 @@ from pathlib import Path
 import requests
 from PIL import Image, ImageOps
 
-from . import cache, duplicates, history, photos
+from . import cache, duplicates, fidelity, history, photos
 from .download import (
     allowed_variants,
     destination,
@@ -156,6 +156,8 @@ def run(args, cfg, *, thumbnail=False, gallery_registry=None):
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
+        if args.quality == "source":
+            fidelity.reference(args, cfg)
         if args.photo_selection is not None:
             stream = iter(())
         chosen = None
@@ -251,6 +253,8 @@ def run(args, cfg, *, thumbnail=False, gallery_registry=None):
             "thumbnail": None,
             "warnings": [],
         }
+        if args.quality == "source":
+            result.update(fidelity.pending(args))
         if single:
             result["extension_pending"] = True
         if failures:

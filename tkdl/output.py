@@ -59,6 +59,31 @@ def emit(result, json_mode, quiet):
                     f"{quality['fps'] or '?'} FPS · "
                     f"{bitrate_text} · {quality['codec'] or '?'}"
                 )
+        if proof := result.get("fidelity"):
+            video = proof["video"]
+            print(
+                video["observed_fps_ratio"] or "?",
+                "FPS",
+                video["cadence"].upper(),
+                video["frames_read"],
+                "frame",
+                video["scan_status"],
+            )
+            print(
+                result["integrity_status"],
+                result["original_status"],
+                "Audio",
+                proof["audio_status"],
+            )
+            for a in proof["audio_streams"]:
+                print(a["codec"], a["channels"], "kanal", a["sample_rate_hz"], "Hz")
+            print(proof["selection_reason"])
+            for c in proof["candidates"]:
+                print(c["provider"], c.get("variant"), c["status"], c.get("error", ""))
+        elif result.get("quality_requested") == "source":
+            print("Inspeksi frame, audio dan hash menunggu transfer.")
+            for c in result.get("candidates", []):
+                print(c["provider"], c["variant"])
         if result.get("photo_count"):
             print(
                 f"{result['photo_count']} dari {result.get('photo_total', result['photo_count'])} foto · {result['photo_output']}"
@@ -98,6 +123,12 @@ def emit_history(result):
                 print("  Pilihan foto tidak diketahui.")
         if result["operation"] == "history_detail":
             snapshot = entry.get("result") or {}
+            if snapshot.get("fidelity"):
+                print(
+                    snapshot["integrity_status"],
+                    snapshot["original_status"],
+                    json.dumps(snapshot["fidelity"]),
+                )
             if snapshot.get("quality"):
                 print("  Kualitas", json.dumps(snapshot["quality"], ensure_ascii=False))
             for member in entry["files"]:
@@ -135,6 +166,8 @@ def emit_preview(result):
     print("Format", ", ".join(result["formats_available"]))
     if result["format"] == "mp4":
         print(f"Kualitas {result['quality_requested']} · belum diverifikasi")
+    if result.get("quality_requested") == "source":
+        print("FPS aktual, audio dan hash diperiksa setelah transfer.")
     for candidate in result["candidates"]:
         hint = ""
         if candidate.get("width_hint") and candidate.get("height_hint"):

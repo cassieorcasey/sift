@@ -3,6 +3,7 @@ import math
 import shutil
 import subprocess
 from fractions import Fraction
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 from .models import Error, VideoQuality
@@ -14,6 +15,12 @@ def locate(cfg):
         ffmpeg = shutil.which(cfg.ffmpeg_path)
         if ffmpeg:
             binary = shutil.which(str(Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)))
+        if not binary:
+            try:
+                package = distribution("ffmpeg-binaries")
+                binary = shutil.which(str(package.locate_file("ffmpeg/binaries/bin/ffprobe")))
+            except PackageNotFoundError:
+                pass
     return binary
 
 

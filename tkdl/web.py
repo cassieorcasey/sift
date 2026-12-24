@@ -20,6 +20,8 @@ from .photos import incomplete_folders, normalize_indices, select_photos
 def media_options(data, default, *, preview=False):
     if not isinstance(data.get("url"), str) or not 0 < len(data["url"].strip()) <= 2048:
         raise ValueError
+    if "reference" in data or "require_original" in data:
+        raise ValueError
     legacy = "mode" in data
     if legacy:
         if (
@@ -47,7 +49,7 @@ def media_options(data, default, *, preview=False):
         if (
             data.keys() - allowed
             or data.get("format") not in ("auto", "mp4", "mp3", "photo")
-            or ("quality" in data and data["quality"] not in ("standard", "hd", "best"))
+            or ("quality" in data and data["quality"] not in ("standard", "hd", "best", "source"))
             or ("photo_output" in data and data["photo_output"] not in ("file", "folder", "zip"))
             or ("provider" in data and data["provider"] not in ("auto", "tikwm", "tiktokio"))
             or ("name" in data and data["name"] not in ("id", "title"))

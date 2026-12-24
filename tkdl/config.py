@@ -19,6 +19,8 @@ class Config:
     max_photos: int = 100
     max_image_pixels: int = 50_000_000
     probe_timeout: int = 15
+    fidelity_scan_timeout: int = 180
+    fidelity_max_frames: int = 500_000
 
 
 def load(args):
@@ -48,7 +50,16 @@ def load(args):
         numbers = [int(str(get(k))) for k in ("max_bytes", "timeout_read", "cache_ttl_hours")]
         if min(numbers[:2]) <= 0 or numbers[2] < 0:
             raise ValueError("batas ukuran, timeout atau TTL")
-        limits = [int(str(get(k))) for k in ("max_photos", "max_image_pixels", "probe_timeout")]
+        limits = [
+            int(str(get(k)))
+            for k in (
+                "max_photos",
+                "max_image_pixels",
+                "probe_timeout",
+                "fidelity_scan_timeout",
+                "fidelity_max_frames",
+            )
+        ]
         if min(limits) <= 0:
             raise ValueError("batas foto atau timeout ffprobe")
         return Config(

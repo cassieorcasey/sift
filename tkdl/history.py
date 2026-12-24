@@ -18,6 +18,10 @@ SEARCH_MAX = 200
 MAX_ID = 2**63 - 1
 # Only public download result fields belong in the persistent snapshot.
 RESULT_FIELDS = {
+    "fidelity",
+    "integrity_status",
+    "original_status",
+    "fidelity_scan_status",
     "canonical_url",
     "video_id",
     "provider",
@@ -69,6 +73,15 @@ def request_options(args, cfg):
     return {
         "format": args.format,
         "quality": args.quality,
+        **(
+            dict(
+                fidelity_policy_version=1,
+                reference_sha256=getattr(args, "reference_sha256", None),
+                require_original=args.require_original,
+            )
+            if args.quality == "source"
+            else {}
+        ),
         "watermark": args.wm,
         "provider_requested": args.provider,
         "providers_enabled": list(cfg.providers_enabled),
@@ -336,6 +349,15 @@ def detail(db, entry_id, verify=False):
     result = {"operation": "history_detail", "entry": entry}
     if verify:
         result["verification"] = verify_entry(entry)
+        snapshot = entry.get("result") or {}
+        if snapshot.get("fidelity"):
+            if result["verification"]["status"] != "verified":
+                snapshot["integrity_status"] = "failed"
+            if snapshot.get("original_status") == "original_matched" and (
+                snapshot["integrity_status"] != "source_verified"
+                or entry["sha256"] != entry["options"].get("reference_sha256")
+            ):
+                snapshot["original_status"] = "not_checked"
         if result["verification"]["status"] not in ("verified", "present"):
             entry["file_status"] = result["verification"]["status"]
     return result

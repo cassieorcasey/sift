@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-from . import cache, duplicates, ffmpeg, gallery, history, photos, providers, quality
+from . import cache, duplicates, ffmpeg, fidelity, gallery, history, photos, providers, quality
 from .history import file_info
 from .http import media_request as request
 from .models import Error, MediaMeta, Variant, VideoQuality
@@ -119,6 +119,19 @@ def publish_file(db, meta, part, folder, base, cfg, args, result, *, photo_info=
     extension = photo_info["extension"] if photo_info else args.format
     with duplicates.publication_lock(meta.id, folder):
         existing = duplicates.find(db, meta, cfg, args, info["sha256"])
+        if existing and args.quality == "source":
+            reused = duplicates.reused_result(
+                existing, args, "content_identical", result["canonical_url"]
+            )
+            reused.update(result)
+            fidelity.verify(reused, Path(reused["path"]))
+            snapshot = {k: v for k, v in reused.items() if k in history.RESULT_FIELDS}
+            with db:
+                db.execute(
+                    "UPDATE history_entries SET result_json=?,provider=?,variant=? WHERE id=?",
+                    (json.dumps(snapshot), meta.provider, result["variant"], existing["id"]),
+                )
+            return reused
         if existing:
             return duplicates.reused_result(
                 existing, args, "content_identical", result["canonical_url"]
@@ -131,6 +144,8 @@ def publish_file(db, meta, part, folder, base, cfg, args, result, *, photo_info=
             except FileExistsError:
                 continue
         result.update(path=str(path), bytes=info["bytes"], sha256=info["sha256"])
+        if args.quality == "source":
+            fidelity.verify(result, path)
         duplicates.downloaded_result(result, args)
         role = "photo" if photo_info else "video" if args.format == "mp4" else "audio"
         members = [info | {"name": path.name, "role": role}]
@@ -357,6 +372,12 @@ def publish_folder(db, staging, folder, base, cfg, args, result, members, conten
 
 
 def validate_options(args, media_type=None):
+    if args.reference is not None and args.quality != "source":
+        raise Error("E_INPUT", "--reference membutuhkan --quality source.")
+    if args.require_original and not args.reference:
+        raise Error("E_INPUT", "--require-original membutuhkan --reference.")
+    if args.quality == "source" and media_type == "photo":
+        raise Error("E_FORMAT", "Source hanya berlaku untuk video.")
     if args.hd and args.quality not in (None, "hd"):
         raise Error("E_INPUT", "--hd hanya dapat digabungkan dengan --quality hd.")
     if args.hd:
@@ -445,7 +466,15 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                 seen.add(variant.url)
                 if chosen is None:
                     chosen = (meta, variant)
-                plans.append({"provider": meta.provider, "variant": variant.kind})
+                plans.append(
+                    dict(
+                        provider=meta.provider,
+                        variant=variant.kind,
+                        width_hint=variant.width_hint,
+                        height_hint=variant.height_hint,
+                        bitrate_bps_hint=variant.bitrate_bps_hint,
+                    )
+                )
         if chosen is None:
             raise Error("E_PROVIDER", "Tidak ada kandidat video sesuai filter.")
         meta, variant = chosen
@@ -456,6 +485,11 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
             candidates=plans,
             path=str(destination(folder, stem(meta, cfg.name_pattern), "mp4", args.save_meta)),
         )
+        if args.quality == "source":
+            result.update(fidelity.pending(args))
+            if failures:
+                result["warnings"].append("FIDELITY_PARTIAL")
+            return result
         if failures:
             warning = "BEST_PARTIAL" if args.quality == "best" else "HD_PARTIAL"
             result["warnings"].append(f"{warning}: Sebagian provider tidak dapat direncanakan.")
@@ -463,6 +497,7 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
 
     folder.mkdir(parents=True, exist_ok=True)
     seen = set()
+    search = fidelity.Search(args.reference_profile) if args.quality == "source" else None
     checked_count = verified = 0
     winner = None
     with tempfile.TemporaryDirectory(dir=folder, prefix=".tkdl-") as tmp:
@@ -475,7 +510,11 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                 )
             refreshed = False
             for index, original in variants:
-                variant = next((v for v in meta.variants if v.kind == original.kind), None)
+                variant = (
+                    original
+                    if not refreshed
+                    else next((v for v in meta.variants if v.kind == original.kind), None)
+                )
                 if variant is None:
                     failures.append(
                         (
@@ -503,6 +542,10 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                         variant = next((v for v in meta.variants if v.kind == original.kind), None)
                         if variant is None:
                             raise Error("E_PROVIDER", "Varian hilang setelah penyegaran.")
+                        if variant.url in seen:
+                            checked_count -= 1
+                            part.unlink(missing_ok=True)
+                            continue
                         seen.add(variant.url)
                         try:
                             transfer(variant.url, part, cfg, Progress(args.quiet))
@@ -510,16 +553,24 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                             if retry.code == "E_EXPIRED":
                                 invalidate(db, meta, args)
                             raise
-                    measured = quality.probe(probe_binary, part, cfg.probe_timeout)
+                    if search:
+                        measured, better = search.evaluate(probe_binary, part, cfg, meta, variant)
+                    else:
+                        measured = quality.probe(probe_binary, part, cfg.probe_timeout)
                 except Error as e:
+                    if search and e.code == "E_FFMPEG":
+                        raise
+                    e.variant = variant.kind
                     failures.append((meta.provider, e))
                     part.unlink(missing_ok=True)
                     continue
                 verified += 1
-                rank = quality.score(measured, priority, index)
+                rank = () if search else quality.score(measured, priority, index)
                 if args.quality == "hd":
                     rank = (min(measured.width, measured.height) >= 720, *rank)
-                if winner is None or rank > winner.rank:
+                if not search:
+                    better = winner is None or rank > winner.rank
+                if better:
                     if winner:
                         winner.path.unlink()
                     winner = Candidate(meta, variant, measured, rank, part)
@@ -532,7 +583,9 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
             ):
                 break
         if winner is None:
-            if checked_count == 0 and failures:
+            if search and args.require_original:
+                raise Error("E_ORIGINAL_UNAVAILABLE", "Tidak ada kandidat yang cocok.")
+            if not search and checked_count == 0 and failures:
                 raise unavailable(failures)
             raise Error(
                 "E_QUALITY", "Tidak ada kandidat MP4 yang dapat ditransfer dan diverifikasi."
@@ -552,7 +605,9 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
             result["warnings"].append(
                 "HD_UNAVAILABLE: Semua kandidat terverifikasi berada di bawah HD."
             )
-        if failures and args.quality == "best":
+        if search:
+            search.report(result, failures, args)
+        elif failures and args.quality == "best":
             result["warnings"].append(
                 "BEST_PARTIAL: Sebagian kandidat atau provider tidak dapat diperiksa."
             )
@@ -643,6 +698,13 @@ def run(args, cfg):
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
+        probe_binary = (
+            quality.locate(cfg) if args.quality == "source" and not args.dry_run else None
+        )
+        if args.quality == "source":
+            if not probe_binary and not args.dry_run:
+                raise Error("E_FFMPEG", "Source memerlukan ffprobe. Atur TKDL_FFPROBE_PATH.")
+            args.reference_profile = fidelity.reference(args, cfg, probe_binary)
         if args.photo_selection is not None:
             metas = iter(())
         if args.format != "photo" and args.duplicate == "reuse" and not args.dry_run:
@@ -657,8 +719,9 @@ def run(args, cfg):
                     return result
         if args.format == "mp3" and not args.dry_run and binary is None:
             binary = ffmpeg.locate(cfg.ffmpeg_path)
+        if args.format == "mp4" and args.quality != "source" and not args.dry_run:
+            probe_binary = quality.locate(cfg)
         metas = chain((first,), metas)
-        probe_binary = quality.locate(cfg) if args.format == "mp4" and not args.dry_run else None
         if (
             args.format == "mp4"
             and args.quality == "best"

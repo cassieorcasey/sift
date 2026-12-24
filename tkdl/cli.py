@@ -21,6 +21,7 @@ class Parser(argparse.ArgumentParser):
             for key in (
                 "format",
                 "quality",
+                "reference",
                 "photo_output",
                 "photo_selection",
                 "output",
@@ -29,7 +30,8 @@ class Parser(argparse.ArgumentParser):
                 "duplicate",
             )
         ) or any(
-            getattr(options, key) for key in ("hd", "wm", "with_audio", "no_cache", "save_meta")
+            getattr(options, key)
+            for key in ("hd", "require_original", "wm", "with_audio", "no_cache", "save_meta")
         )
         options.format = options.format or "auto"
         options.provider = options.provider or "auto"
@@ -41,7 +43,9 @@ def parser():
     p = Parser(prog="tkdl", description="Sift | Simpan foto, video atau audio TikTok secara lokal.")
     p.add_argument("url", nargs="?", help="URL postingan TikTok")
     p.add_argument("-f", "--format", choices=["auto", "mp4", "mp3", "photo"])
-    p.add_argument("--quality", choices=["standard", "hd", "best"])
+    p.add_argument("--quality", choices=["standard", "hd", "best", "source"])
+    p.add_argument("--reference", help="File video asli lokal untuk Source")
+    p.add_argument("--require-original", action="store_true", help="Wajib cocok SHA-256 referensi")
     p.add_argument("--hd", action="store_true", help="Utamakan HD")
     p.add_argument("--wm", action="store_true", help="Pilih video dengan watermark")
     p.add_argument("--photo-output", choices=["file", "folder", "zip"])
@@ -80,6 +84,8 @@ def validate_operation(args):
     list_options = any(
         getattr(args, key) is not None for key in ("search", "history_format", "limit", "offset")
     )
+    if args.web and (args.reference is not None or args.require_original):
+        raise Error("E_INPUT", "Referensi hanya tersedia lewat CLI.")
     if args.history:
         if args.url is not None or args.download_explicit:
             raise Error("E_INPUT", "History tidak menerima URL atau opsi unduhan.")
@@ -113,6 +119,8 @@ def execute(args):
         return run(args, load(args)), 0
     except Error as e:
         result = dict(error="E_PROVIDER" if e.code == "E_EXPIRED" else e.code, message=str(e))
+        if e.code == "E_INTEGRITY":
+            result["integrity_status"] = "failed"
         if hasattr(e, "path"):
             result["path"] = str(e.path)
         if hasattr(e, "photo_total"):

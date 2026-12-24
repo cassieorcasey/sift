@@ -48,6 +48,16 @@ def matches_request(entry, meta, cfg, args, *, legacy=False):
             ext = Path(entry["output_path"]).suffix.lower().lstrip(".")
             if ext not in ("jpg", "png", "webp"):
                 return False
+    if args.quality == "source":
+        snapshot = entry.get("result") or {}
+        proof = snapshot.get("fidelity") or {}
+        if not (
+            snapshot.get("integrity_status") == "source_verified"
+            and proof.get("source_sha256") == proof.get("output_sha256") == entry["sha256"]
+        ):
+            return False
+        if args.require_original and entry["sha256"] != getattr(args, "reference_sha256", None):
+            return False
     if entry["legacy"]:
         return (
             legacy
@@ -149,6 +159,10 @@ def reused_result(entry, args, reason, url):
     if entry["legacy"]:
         result["warnings"].append(
             "LEGACY_REUSE: Isi file lama cocok; metadata unduhan lama tidak lengkap."
+        )
+    if reason == "previous_verified" and args.quality == "source":
+        result["warnings"].append(
+            "SOURCE_REUSED: Menggunakan hasil inspeksi tersimpan tanpa pencarian baru."
         )
     if reason == "previous_verified" and args.quality == "best":
         result["warnings"].append("BEST_REUSED: Kualitas menggunakan snapshot unduhan sebelumnya.")

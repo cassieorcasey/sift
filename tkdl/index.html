@@ -93,6 +93,7 @@ h1{margin-top:32px}
 form,.panel{padding:14px}
 .pagination button{font-size:13px;padding:10px}
 }
+summary{cursor:pointer;font-weight:600}details{margin-block:10px;overflow-wrap:anywhere}details small{display:block}
 </style>
 <header><div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#006454"/><path d="M8 10H26 M11 17H23 M15 24H19" fill="none" stroke="#c3f7bb" stroke-width="3.5" stroke-linecap="round"/></svg>Sift</div><small>● &nbsp; Mode lokal</small></header>
 <nav aria-label="Navigasi utama"><button id="nav-download" aria-current="page">Unduh</button><button id="nav-history">Riwayat <span id="history-count"></span></button></nav>
@@ -107,7 +108,7 @@ form,.panel{padding:14px}
 <div class="preferences">
 <fieldset id="video-options">
 <legend>Video</legend>
-<label class="control">Kualitas <select name="quality"><option value="standard">Standard</option><option value="hd">HD</option><option value="best">Best</option></select></label>
+<label class="control">Kualitas <select name="quality"><option value="standard">Standard</option><option value="hd">HD</option><option value="best">Best</option><option value="source">Source Fidelity</option></select></label>
 <label class="check"><input type="checkbox" name="watermark"> Dengan watermark</label>
 <small id="best-note" hidden>Best memeriksa beberapa sumber dan dapat memerlukan lebih banyak waktu.</small>
 </fieldset>
@@ -221,7 +222,9 @@ function updateOptions(){
   document.querySelector('#video-options').hidden=hasGallery||!['auto','mp4'].includes(selected);
   document.querySelector('#photo-options').hidden=hasGallery||!['auto','photo'].includes(selected);
   document.querySelector('.preferences').hidden=selected==='mp3'||!!hasGallery;
-  document.querySelector('#best-note').hidden=field('quality').value!=='best';
+  const note=document.querySelector('#best-note');
+  note.hidden=!['best','source'].includes(field('quality').value);
+  note.textContent=field('quality').value==='source'?'Memeriksa resolusi, waktu frame, audio dan keutuhan setiap sumber MP4.':'Best membandingkan beberapa sumber.';
   field('photo_output').querySelector('[value=file]').disabled=!hasGallery||galleryState.selected.size!==1||field('with_audio').checked;
   field('with_audio').disabled=!!hasGallery&&!galleryState.result.audio_available;
 }
@@ -445,6 +448,7 @@ function renderPreview(result,payload,restore){
   copy.append(node('small','Format tersedia: '+result.formats_available.map(f=>f.toUpperCase()).join(', ')));
   copy.append(node('small','Sumber: '+result.candidates.map(c=>c.provider+' / '+c.variant).join(', ')));
   if(result.audio_extraction_unverified&&result.format==='mp3')copy.append(node('small','Trek audio belum diperiksa.'));
+  if(result.quality_requested==='source')copy.append(node('small','FPS aktual, audio dan integritas diperiksa setelah transfer.'));
   card.append(thumb,copy);
   previewPanel.replaceChildren(card,node('small','Perkiraan lokasi · '+result.path,'path'));
   if(result.previous_downloads.length){
@@ -455,7 +459,7 @@ function renderPreview(result,payload,restore){
     }
     previewPanel.append(related);
     if(result.previous_downloads.some(item=>item.matches_request&&item.file_status==='present')){
-      if(result.quality_requested==='best')previewPanel.append(node('small','Reuse memakai kualitas yang tercatat pada unduhan sebelumnya.'));
+      if(['best','source'].includes(result.quality_requested))previewPanel.append(node('small','Reuse memakai kualitas yang tercatat pada unduhan sebelumnya.'));
       previewPanel.append(action('Gunakan hasil lama',()=>{
         if(previewKey!==JSON.stringify(previewPayload()))return;
         submitDownload({...payload,duplicate:'reuse'});
@@ -490,11 +494,30 @@ function qualityText(result){
   if(result.quality_status)details.push((result.quality_requested||'')+' · '+result.quality_status);
   if(result.quality){
     const q=result.quality;details.push(q.width+'×'+q.height);
-    if(q.fps)details.push(q.fps+' FPS');
+    if(q.fps)details.push(q.fps.toLocaleString('id-ID',{maximumFractionDigits:3})+' FPS');
     if(q.bitrate_bps)details.push((q.bitrate_bps/1e6).toFixed(2)+' Mbps');
     if(q.codec)details.push(q.codec);
   }
+  if(result.fidelity){
+    const f=result.fidelity;
+    details.push(f.video.cadence.toUpperCase(),result.integrity_status==='source_verified'?'Source Verified':'Integritas gagal',
+      result.providers_checked.length+' provider',result.candidates_checked+' kandidat');
+    if(f.audio_status==='none')details.push('Tanpa audio');
+    for(const a of f.audio_streams)details.push([a.codec,a.channel_layout,a.sample_rate_hz?a.sample_rate_hz/1000+' kHz':''].filter(Boolean).join(' '));
+  }
   return details;
+}
+function fidelityPanel(box,result){
+  const f=result.fidelity;
+  if(!f)return;
+  const panel=node('details'), v=f.video;
+  panel.append(node('summary','Lihat detail kualitas'),node('small',f.selection_reason),
+    node('small',result.original_status==='not_checked'?'Original belum dibandingkan':result.original_status==='original_matched'?'Original Matched':'Original Mismatch'),
+    node('small',[v.profile,v.pix_fmt,v.bit_depth?v.bit_depth+' bit':'',v.color_primaries,v.color_transfer,v.hdr_signaling].filter(Boolean).join(' / ')),
+    node('small',[v.observed_fps_ratio,v.frames_read+' frame',v.scan_status].filter(Boolean).join(' / ')));
+  for(const c of f.candidates)panel.append(node('small',[c.provider,c.variant,c.status,c.error,c.width?c.width+'x'+c.height:'',c.fps?c.fps.toFixed(3)+' FPS':'',c.scan].filter(Boolean).join(' / ')));
+  panel.append(node('small','SHA-256 '+f.source_sha256,'path'));
+  box.append(panel);
 }
 async function submitDownload(payload){
   if(active>=2)return;
@@ -516,6 +539,7 @@ async function submitDownload(payload){
     info.textContent=details.filter(Boolean).join(' · ');
     box.append(node('small',result.path,'path'));
     for(const warning of result.warnings||[])box.append(node('small',warning,'warning'));
+    fidelityPanel(box,result);
     if(reused)box.append(action('Unduh ulang',()=>{
       if(!payload.gallery_id||galleryState?.result.gallery_id===payload.gallery_id)submitDownload({...payload,duplicate:'keep'});
       else restoreDownload(payload,result);
@@ -642,6 +666,7 @@ async function openDetail(entryId,verify){
       members.append(node('li',file.name+' · '+file.role+' · '+size(file.bytes)+(checked?' · '+(statuses[checked.status]||checked.status):'')));
     }
     historyDetail.append(members);
+    fidelityPanel(historyDetail,snapshot);
     if(result.verification)historyDetail.append(node('small','SHA-256 · '+(statuses[result.verification.status]||result.verification.status)));
     for(const warning of snapshot.warnings||[])historyDetail.append(node('small',warning,'warning'));
     historyDetail.append(action('Verifikasi file',()=>openDetail(entryId,true)),action('Salin path',()=>copyPath(entry.output_path)));

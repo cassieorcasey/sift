@@ -1,4 +1,4 @@
-# Sift · Basalt 1.3.0
+# Sift · Basalt 1.4.0 — Source Fidelity Engine
 
 Simpan satu atau beberapa foto pilihan, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal, dengan galeri foto, riwayat permanen, pratinjau dan deteksi hasil identik. Nama perintah `sift` dan `tkdl` setara.
 
@@ -14,7 +14,7 @@ python -m venv .venv
 
 Buka [127.0.0.1:8765](http://127.0.0.1:8765), tempel tautan, lalu pilih format. **Pratinjau** membuka metadata atau galeri foto. Untuk postingan foto, pilih satu atau beberapa foto sebelum mengunduh, lalu tentukan File, Folder atau ZIP. Tindakan Pilih semua dan Hapus pilihan tersedia di galeri. File tersimpan di `~/Downloads/tkdl`. Bagian **Riwayat** tetap tersedia setelah halaman dimuat ulang. Server hanya menerima koneksi lokal dan memproses maksimal dua operasi berat bersamaan. Tekan Ctrl+C untuk berhenti.
 
-Jika memakai pipx, jalankan `pipx install ".[audio]"`. Pillow terpasang otomatis untuk verifikasi foto JPEG, PNG dan WebP. Mode Best memerlukan ffprobe dari distribusi FFmpeg penuh. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
+Jika memakai pipx, jalankan `pipx install ".[audio]"`. Pillow terpasang otomatis untuk verifikasi foto JPEG, PNG dan WebP. Mode Best dan Source memerlukan ffprobe dari distribusi FFmpeg penuh. Untuk instalasi minimal, gunakan `pipx install .` dan pasang FFmpeg secara terpisah bila membutuhkan MP3. Pada Linux dan macOS gunakan `.venv/bin/` sebagai pengganti `.venv\Scripts\`.
 
 ## Terminal
 
@@ -50,7 +50,7 @@ URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t
 | Opsi | Fungsi |
 | --- | --- |
 | `-f`, `--format auto\|mp4\|mp3\|photo` | Auto mengenali jenis postingan. MP3 memakai audio langsung atau mengekstrak trek video. FFmpeg mengodekan MP3 pada 192 kbps. |
-| `--quality standard\|hd\|best`, `--hd` | Standard default. HD mengutamakan video terverifikasi dengan sisi terpendek ≥ 720 piksel. Best membandingkan sumber yang dapat diakses dari provider aktif. `--hd` setara dengan `--quality hd`. |
+| `--quality standard\|hd\|best\|source`, `--hd` | Standard default. HD mengutamakan video terverifikasi dengan sisi terpendek ≥ 720 piksel. Best membandingkan sumber yang dapat diakses dari provider aktif. `--hd` setara dengan `--quality hd`. |
 | `--wm` | Filter varian dengan watermark. Default memilih varian tanpa watermark yang tersedia pada provider. |
 | `--photos all\|1\|1,3,5-7` | Pilih nomor foto sesuai indeks sumber. Urutan dan duplikat indeks dinormalisasi. Tanpa opsi ini, CLI tetap mengunduh seluruh album. |
 | `--photo-output file\|folder\|zip`, `--with-audio` | Simpan satu foto sebagai file asli, beberapa foto sebagai folder, atau arsip ZIP pilihan. Soundtrack memerlukan folder atau ZIP. |
@@ -66,6 +66,27 @@ URL tanpa skema, tautan pendek vm.tiktok.com, vt.tiktok.com dan www.tiktok.com/t
 | `--history --history-id ID [--verify]` | Detail anggota media dan snapshot kualitas. `--verify` menghitung ulang SHA-256. |
 | `--json`, `-q` / `--quiet` | Satu objek JSON di stdout termasuk saat gagal. Progres di stderr. Mode senyap menonaktifkan progres dan ringkasan teks. |
 | `--web` | Jalankan formulir lokal. Format dipilih di formulir. |
+
+### Source Fidelity
+
+Pilih **Source Fidelity** di web atau gunakan CLI untuk video MP4 dan Auto yang terdeteksi sebagai video. Standard tetap menjadi default.
+
+```powershell
+sift $url --quality source --dry-run --json
+sift $url --quality source --save-meta --json
+sift $url --quality source --provider tikwm
+sift $url --quality source --reference "D:\Video\asli.mp4"
+sift $url --quality source --reference "D:\Video\asli.mp4" --require-original
+```
+
+Source mengunduh kandidat yang sesuai filter watermark secara berurutan, memeriksa stream dan frame dengan FFprobe, lalu menyimpan MP4 terpilih tanpa konversi. Urutan prioritas mencakup kelengkapan scan, audio yang terbaca, jumlah piksel, sisi pendek, FPS terukur, warna dan profil audio. Bitrate hanya membedakan kandidat setara dalam kelompok encoding yang sama. Contohnya, 1080p30 mengungguli 720p60 dengan peringatan trade-off. Pada resolusi sama, FPS terukur lebih diutamakan daripada bitrate.
+
+- **Source Verified** berarti SHA-256 file akhir sama dengan kandidat yang diterima. Semua trek audio, metadata dan timestamp milik kandidat dipertahankan. Ini belum membuktikan kesamaan dengan unggahan asli.
+- **Original Matched** memerlukan hash identik dengan referensi MP4 lokal. Jika berbeda, Sift membandingkan durasi, timeline, FPS, dimensi, codec dan audio lalu melaporkan `original_mismatch`. Dengan `--require-original`, ketidakcocokan menghentikan publikasi dengan `E_ORIGINAL_UNAVAILABLE`.
+- Referensi hanya melalui CLI. File tidak diunggah dan path tidak masuk riwayat. Gunakan file reguler dalam batas `max_bytes`. Referensi rusak atau berubah menghasilkan `E_REFERENCE`. Masalah hash publikasi menghasilkan `E_INTEGRITY` dan lokasi file untuk diperiksa.
+- Lihat `fidelity.video.timing` untuk FPS rasional, cadence CFR/VFR, interval dan fingerprint. Status `partial` dapat muncul bersama Source Verified jika ada sumber gagal atau inspeksi terbatas. Preview dan dry-run hanya merencanakan pemeriksaan.
+- Auto memeriksa ulang sumber sebelum memakai hasil identik. Reuse memvalidasi file dan memakai snapshot kompatibel dengan peringatan `SOURCE_REUSED`. Keep membuat file baru. Sidecar asli tetap menjadi catatan saat file pertama dibuat.
+- Sediakan ruang sementara hingga dua kali batas ukuran per operasi. Source memerlukan FFprobe. Atur `TKDL_FIDELITY_SCAN_TIMEOUT` dalam detik dan `TKDL_FIDELITY_MAX_FRAMES` untuk total frame per kandidat. Lihat [laporan pengujian 1.4.0](docs/validation-1.4.0.md).
 
 ### Kualitas video
 
@@ -103,6 +124,8 @@ providers_enabled = ["tikwm", "tiktokio"]
 ffmpeg_path = "ffmpeg"
 ffprobe_path = "ffprobe"
 probe_timeout = 15
+fidelity_scan_timeout = 180
+fidelity_max_frames = 500000
 ```
 
 Gunakan `TKDL_FFMPEG_PATH` dan `TKDL_FFPROBE_PATH` untuk menentukan biner secara eksplisit. Dengan opsi instalasi `audio`, Sift dapat menggunakan FFmpeg dari imageio-ffmpeg bila perintah sistem tidak ditemukan. Distribusi FFmpeg penuh menyediakan ffprobe, misalnya melalui `winget install Gyan.FFmpeg` di Windows.

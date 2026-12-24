@@ -1,5 +1,12 @@
 # Riwayat rilis Sift
 
+## Basalt 1.4.0 — Source Fidelity Engine
+
+- Mode Source Fidelity untuk MP4 di CLI dan web membandingkan frame, audio, resolusi, metadata warna dan kelengkapan kandidat lintas-provider.
+- Source Verified memeriksa SHA-256 setelah publikasi byte-identik. Original Matched memerlukan kecocokan SHA-256 referensi lokal melalui `--reference`. Opsi `--require-original` menolak hasil berbeda.
+- Preview, riwayat SQLite skema 3, deteksi duplikat, JSON dan sidecar mendukung hasil inspeksi beserta alasan pemilihan dan peringatan pencarian parsial.
+- Batas scan baru melalui `fidelity_scan_timeout` dan `fidelity_max_frames`. [Hasil validasi](docs/validation-1.4.0.md).
+
 ## Basalt 1.3.0 (1.3.0)
 
 - Selective Photo Download melalui opsi CLI `--photos` dan galeri checkbox di web, termasuk Pilih semua dan Hapus pilihan.
