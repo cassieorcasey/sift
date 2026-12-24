@@ -1,5 +1,15 @@
 # Riwayat rilis Sift
 
+## Basalt 1.5.0 — Advanced Media Control
+
+- Manual Advanced Quality Comparison dengan sesi persisten, rekomendasi Source, alias konten identik dan publikasi pilihan yang diverifikasi SHA-256.
+- Audit integritas frame opsional melalui FFmpeg framehash serta analisis timeline dan alignment timestamp audio-video per stream.
+- Resume MP4 dengan strong ETag, prefix SHA-256, If-Range, validasi Content-Range, quota dan checkpoint atomik.
+- CLI, web dan history menampilkan pilihan, audit serta statistik transfer. Riwayat schema 3 tetap kompatibel.
+- Workspace terkelola dengan TTL, lock lintas-proses, receipt dan journal publikasi.
+
+Lihat [hasil validasi Basalt 1.5.0](docs/validation-1.5.0.md).
+
 ## Basalt 1.4.0 — Source Fidelity Engine
 
 - Mode Source Fidelity untuk MP4 di CLI dan web membandingkan frame, audio, resolusi, metadata warna dan kelengkapan kandidat lintas-provider.

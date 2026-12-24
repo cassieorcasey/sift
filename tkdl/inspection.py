@@ -98,6 +98,7 @@ class Timeline:
     def __init__(self, base):
         self.base = base
         self.count = self.bad = 0
+        self.missing = self.duplicate = self.backward = 0
         self.first = self.last = self.duration = None
         self.hist = Counter()
         self.overflow = False
@@ -110,6 +111,7 @@ class Timeline:
             pts = int(row.get("best_effort_timestamp", ""))
         except (ValueError, TypeError):
             self.bad += 1
+            self.missing += 1
             return
         if self.first is None:
             self.first = pts
@@ -117,6 +119,8 @@ class Timeline:
             delta = pts - self.last
             if delta <= 0:
                 self.bad += 1
+                self.duplicate += int(delta == 0)
+                self.backward += int(delta < 0)
             elif delta in self.hist or len(self.hist) < 4096:
                 self.hist[delta] += 1
             else:
@@ -129,6 +133,7 @@ class Timeline:
         span = fps = timeline = None
         cadence = "unknown"
         intervals = None
+        gap_count = max_gap = None
         if self.base and self.first is not None:
             span = (self.last - self.first) * self.base
             if not self.bad and complete:
@@ -152,6 +157,21 @@ class Timeline:
                     k: float(v * self.base * 1000)
                     for k, v in (("min", lo), ("median", median), ("max", hi))
                 }
+                max_gap = float(hi * self.base * 1000)
+                if total >= 10:
+                    normal = sum(
+                        n
+                        for step, n in self.hist.items()
+                        if abs(step - median) <= max(2, median / 200)
+                    )
+                    gap_count = sum(
+                        n
+                        for step, n in self.hist.items()
+                        if step > median * Fraction(3, 2) and step - median > 2
+                    )
+                    gap_scope = "consistent_cadence" if normal * 10 >= total * 9 else "observed_vfr"
+                else:
+                    gap_scope = "limited"
                 if total >= 3 and not self.bad and complete:
                     cadence = "cfr" if hi - lo <= max(1, median / 200) else "vfr"
         return dict(
@@ -164,9 +184,65 @@ class Timeline:
             cadence=cadence,
             frame_interval_ms=intervals,
             timestamp_anomalies=self.bad,
+            missing_timestamp_count=self.missing,
+            duplicate_timestamp_count=self.duplicate,
+            non_monotonic_count=self.backward,
+            gap_count=gap_count,
+            max_gap_ms=max_gap,
+            gap_scope=gap_scope if gap_count is not None else "limited",
+            timeline_scope="complete"
+            if complete
+            and self.base
+            and self.first is not None
+            and not self.overflow
+            and not self.bad
+            else "limited",
+            start_s=exact(self.first * self.base) if self.first is not None and self.base else None,
+            end_s=exact((self.last + self.duration) * self.base)
+            if self.last is not None and self.base and self.duration
+            else None,
             timeline_sha256=timeline,
             scan_status="complete" if complete and cadence != "unknown" else "limited",
         )
+
+
+class AudioClock:
+    def __init__(self, base, rate):
+        self.base, self.rate = base, rate
+        self.start = self.end = None
+        self.missing = self.discontinuities = 0
+
+    def push(self, row):
+        try:
+            start = int(row["best_effort_timestamp"]) * self.base
+        except (KeyError, ValueError, TypeError):
+            self.missing += 1
+            self.end = None
+            return
+        if self.start is None:
+            self.start = start
+        samples = positive_int(row.get("nb_samples"))
+        if (
+            self.end is not None
+            and self.rate
+            and abs(start - self.end) > max(2 * self.base, Fraction(1, self.rate))
+        ):
+            self.discontinuities += 1
+        self.end = start + Fraction(samples, self.rate) if samples and self.rate else None
+
+    def fields(self):
+        return dict(
+            start_s=exact(self.start),
+            end_s=exact(self.end),
+            missing_timestamp_count=self.missing,
+            discontinuities=self.discontinuities,
+        )
+
+
+def av_sync(v, audio, complete):
+    from .audit import sync_summary
+
+    return sync_summary(v, audio, complete)
 
 
 def common(s):
@@ -261,6 +337,7 @@ def inspect(binary, path, cfg):
         audio = {
             s["index"]: common(s)
             | dict(
+                time_base=exact(ratio(s.get("time_base"))),
                 sample_rate_hz=positive_int(s.get("sample_rate")),
                 channels=positive_int(s.get("channels")),
                 channel_layout=label(s.get("channel_layout")),
@@ -285,6 +362,9 @@ def inspect(binary, path, cfg):
     ) as e:
         raise invalid() from e
     clock = Timeline(ratio(v["time_base"]))
+    audio_clocks = {
+        i: AudioClock(ratio(a["time_base"]), a["sample_rate_hz"]) for i, a in audio.items()
+    }
 
     def frames(pipe):
         count = 0
@@ -309,6 +389,7 @@ def inspect(binary, path, cfg):
                 clock.push(row)
             elif index in audio and row.get("media_type") == "audio":
                 a = audio[index]
+                audio_clocks[index].push(row)
                 a["decoded_frames"] += 1
                 if samples := positive_int(row.get("nb_samples")):
                     a["sample_count"] = (a["sample_count"] or 0) + samples
@@ -347,9 +428,18 @@ def inspect(binary, path, cfg):
                 raise invalid()
     if v["avg_frame_rate"] is None or v["pix_fmt"] is None:
         warnings.append("METADATA_INCOMPLETE")
+    for i, a in audio.items():
+        a.update(audio_clocks[i].fields())
+    timing["declared_frames"] = v["declared_frames"]
     v.update(timing, timing=timing)
+    sync = av_sync(v, list(audio.values()), complete)
+    if timing["gap_count"]:
+        warnings.append("TIMELINE_GAP")
+    if sync["status"] in ("large_offset", "offset_detected"):
+        warnings.append("AV_OFFSET_DETECTED")
     return dict(
         scan_completed=complete,
+        av_sync=sync,
         video=v,
         audio_streams=list(audio.values()),
         warnings=warnings,

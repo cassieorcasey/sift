@@ -11,7 +11,20 @@ from pathlib import Path
 
 import requests
 
-from . import cache, duplicates, ffmpeg, fidelity, gallery, history, photos, providers, quality
+from . import (
+    audit,
+    cache,
+    duplicates,
+    ffmpeg,
+    fidelity,
+    gallery,
+    history,
+    inspection,
+    photos,
+    providers,
+    quality,
+    resume,
+)
 from .history import file_info
 from .http import media_request as request
 from .models import Error, MediaMeta, Variant, VideoQuality
@@ -20,7 +33,14 @@ from .output import Progress
 from .resolver import resolve
 
 
-def transfer(url, path, cfg, progress, *, audio=False, image=False):
+def transfer(url, path, cfg, progress, *, audio=False, image=False, video=None):
+    if video is not None:
+        try:
+            return resume.transfer(request, url, path, cfg, progress, *video)
+        except requests.RequestException as e:
+            raise Error("E_IO", "Transfer terputus.") from e
+        finally:
+            progress.finish()
     try:
         with request(url, cfg.timeout_read, stream=True) as r:
             if r.status_code in (403, 404):
@@ -59,6 +79,33 @@ def transfer(url, path, cfg, progress, *, audio=False, image=False):
         raise Error("E_IO", "Transfer terputus. Periksa jaringan dan coba lagi.") from e
     finally:
         progress.finish()
+
+
+def video_transfer(source, part, cfg, args, meta, variant, folder):
+    enabled = cfg.resume_enabled if getattr(args, "resume", None) is None else args.resume
+    stats = transfer(
+        source,
+        part,
+        cfg,
+        Progress(args.quiet),
+        video=(meta.id, meta.provider, variant, folder, enabled),
+    )
+    return (
+        stats
+        if stats is not None
+        else resume.summary(enabled) | {"network_bytes": part.stat().st_size}
+    )
+
+
+def add_transfer(result, stats):
+    result.update(
+        selection_mode="automatic",
+        selected_candidate_id=None,
+        recommended_candidate_id=None,
+        transfer=stats,
+    )
+    if stats and stats["restart_count"]:
+        result["warnings"].append("RESUME_RESTARTED")
 
 
 def destination(folder, base, ext, sidecar):
@@ -114,17 +161,33 @@ def publication_error(path, error):
     return failure
 
 
-def publish_file(db, meta, part, folder, base, cfg, args, result, *, photo_info=None):
+def publish_file(
+    db,
+    meta,
+    part,
+    folder,
+    base,
+    cfg,
+    args,
+    result,
+    *,
+    photo_info=None,
+    journal=None,
+    expected_sha256=None,
+):
     info = photo_info or file_info(part)
+    if expected_sha256 and info["sha256"] != expected_sha256:
+        raise Error("E_COMPARISON_STALE", "Hash kandidat berubah sebelum publikasi.")
     extension = photo_info["extension"] if photo_info else args.format
     with duplicates.publication_lock(meta.id, folder):
         existing = duplicates.find(db, meta, cfg, args, info["sha256"])
-        if existing and args.quality == "source":
+        if existing and args.format == "mp4":
             reused = duplicates.reused_result(
                 existing, args, "content_identical", result["canonical_url"]
             )
             reused.update(result)
-            fidelity.verify(reused, Path(reused["path"]))
+            if args.quality == "source":
+                fidelity.verify(reused, Path(reused["path"]))
             snapshot = {k: v for k, v in reused.items() if k in history.RESULT_FIELDS}
             with db:
                 db.execute(
@@ -138,6 +201,8 @@ def publish_file(db, meta, part, folder, base, cfg, args, result, *, photo_info=
             )
         while True:
             path = destination(folder, base, extension, args.save_meta)
+            if journal:
+                journal(path, info["sha256"])
             try:
                 publish(part, path)
                 break
@@ -220,7 +285,11 @@ def save_single(db, url, meta, cfg, args, folder, binary, probe_binary, checked)
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix=".tkdl-") as tmp:
         part = Path(tmp) / "source.part"
-        transfer(source, part, cfg, Progress(args.quiet), audio=bool(binary))
+        if args.format == "mp4":
+            stats = video_transfer(source, part, cfg, args, meta, kind, folder)
+            add_transfer(result, stats)
+        else:
+            transfer(source, part, cfg, Progress(args.quiet), audio=bool(binary))
         if binary:
             audio = Path(tmp) / "audio.part"
             ffmpeg.convert(binary, part, audio)
@@ -249,6 +318,13 @@ def save_single(db, url, meta, cfg, args, folder, binary, probe_binary, checked)
                     if args.quality == "standard"
                     else "QUALITY_UNVERIFIED: FFprobe tidak tersedia; HD mengikuti label provider."
                 )
+        if args.format == "mp4":
+            profile = frame = None
+            if getattr(args, "audit", False):
+                profile = inspection.inspect(probe_binary, part, cfg)
+                frame = audit.deep(args.audit_binary, part, profile, cfg)
+            audit.fields(result, profile, frame)
+            args.verified_candidate = True
         result["providers_checked"] = list(checked)
         return publish_file(db, meta, part, folder, base, cfg, args, result)
 
@@ -372,6 +448,13 @@ def publish_folder(db, staging, folder, base, cfg, args, result, members, conten
 
 
 def validate_options(args, media_type=None):
+    if getattr(args, "compare", False):
+        if args.quality not in (None, "source") or args.format not in ("auto", "mp4"):
+            raise Error("E_INPUT", "Comparison memerlukan MP4 Source.")
+        if args.photo_output or args.with_audio or args.photo_selection is not None:
+            raise Error("E_INPUT", "Comparison hanya menerima opsi video.")
+        args.quality = "source"
+        args.format = "mp4"
     if args.reference is not None and args.quality != "source":
         raise Error("E_INPUT", "--reference membutuhkan --quality source.")
     if args.require_original and not args.reference:
@@ -396,6 +479,10 @@ def validate_options(args, media_type=None):
                 args.quality, args.wm = None, False
             if args.format != "photo":
                 args.photo_output, args.with_audio = None, False
+    if args.format not in ("auto", "mp4") and (
+        getattr(args, "audit", False) or getattr(args, "resume", None) is not None
+    ):
+        raise Error("E_INPUT", "Audit dan resume hanya berlaku untuk MP4.")
     if args.format not in ("auto", "mp4") and (args.quality is not None or args.wm):
         raise Error("E_INPUT", "Kualitas dan watermark hanya berlaku untuk MP4.")
     if args.format not in ("auto", "photo") and (args.photo_output is not None or args.with_audio):
@@ -452,6 +539,9 @@ class Candidate:
     measured: VideoQuality
     rank: tuple
     path: Path
+    transfer: dict
+    profile: dict | None = None
+    frame: dict | None = None
 
 
 def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, failures):
@@ -500,6 +590,7 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
     search = fidelity.Search(args.reference_profile) if args.quality == "source" else None
     checked_count = verified = 0
     winner = None
+    frame_cache = {}
     with tempfile.TemporaryDirectory(dir=folder, prefix=".tkdl-") as tmp:
         staging = Path(tmp)
         for priority, meta in enumerate(metas):
@@ -530,7 +621,9 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                 part = staging / f"candidate-{checked_count}.part"
                 try:
                     try:
-                        transfer(variant.url, part, cfg, Progress(args.quiet))
+                        stats = video_transfer(
+                            variant.url, part, cfg, args, meta, variant.kind, folder
+                        )
                     except Error as e:
                         if e.code != "E_EXPIRED":
                             raise
@@ -548,32 +641,57 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
                             continue
                         seen.add(variant.url)
                         try:
-                            transfer(variant.url, part, cfg, Progress(args.quiet))
+                            stats = video_transfer(
+                                variant.url, part, cfg, args, meta, variant.kind, folder
+                            )
                         except Error as retry:
                             if retry.code == "E_EXPIRED":
                                 invalidate(db, meta, args)
                             raise
+                    profile = frame = None
                     if search:
+                        best, selected = search.best, search.selected
+                        previous_profile = getattr(search, "profile", None)
                         measured, better = search.evaluate(probe_binary, part, cfg, meta, variant)
+                        profile = search.current_profile
+                        rank = ()
                     else:
                         measured = quality.probe(probe_binary, part, cfg.probe_timeout)
+                        rank = quality.score(measured, priority, index)
+                        if args.quality == "hd":
+                            rank = (min(measured.width, measured.height) >= 720, *rank)
+                        better = winner is None or rank > winner.rank
+                    if better and getattr(args, "audit", False):
+                        try:
+                            profile = profile or inspection.inspect(probe_binary, part, cfg)
+                            digest = file_info(part)["sha256"]
+                            if digest not in frame_cache:
+                                frame_cache[digest] = audit.deep(
+                                    args.audit_binary, part, profile, cfg
+                                )
+                            frame = frame_cache[digest]
+                        except Error:
+                            if search:
+                                search.rows.pop()
+                                search.scores.pop()
+                                search.best, search.selected, search.profile = (
+                                    best,
+                                    selected,
+                                    previous_profile,
+                                )
+                            raise
                 except Error as e:
-                    if search and e.code == "E_FFMPEG":
+                    if e.code == "E_FFMPEG":
                         raise
                     e.variant = variant.kind
                     failures.append((meta.provider, e))
                     part.unlink(missing_ok=True)
                     continue
                 verified += 1
-                rank = () if search else quality.score(measured, priority, index)
-                if args.quality == "hd":
-                    rank = (min(measured.width, measured.height) >= 720, *rank)
-                if not search:
-                    better = winner is None or rank > winner.rank
                 if better:
                     if winner:
                         winner.path.unlink()
-                    winner = Candidate(meta, variant, measured, rank, part)
+                    winner = Candidate(meta, variant, measured, rank, part, stats, profile, frame)
                 else:
                     part.unlink()
             if (
@@ -615,6 +733,9 @@ def compare_videos(db, url, metas, cfg, args, folder, probe_binary, checked, fai
             result["warnings"].append(
                 "HD_PARTIAL: Sebagian kandidat atau provider tidak dapat diperiksa."
             )
+        audit.fields(result, winner.profile, winner.frame)
+        add_transfer(result, winner.transfer)
+        args.verified_candidate = True
         return publish_file(
             db,
             winner.meta,
@@ -660,6 +781,9 @@ def single_operation(db, url, metas, cfg, args, folder, binary, probe_binary, ch
                             continue
                 if args.photo_selection is not None:
                     raise
+                if args.format == "mp4" and getattr(args, "audit", False) and e.code == "E_QUALITY":
+                    failures.append((meta.provider, e))
+                    break
                 if args.format not in ("photo", "mp3"):
                     raise
                 failures.append((meta.provider, e))
@@ -698,6 +822,10 @@ def run(args, cfg):
         if first is None:
             raise unavailable(failures)
         validate_options(args, first.media_type)
+        if getattr(args, "audit", False) and not args.dry_run:
+            args.audit_binary = ffmpeg.locate(cfg.ffmpeg_path)
+            if not quality.locate(cfg):
+                raise Error("E_FFMPEG", "Audit memerlukan ffprobe.")
         probe_binary = (
             quality.locate(cfg) if args.quality == "source" and not args.dry_run else None
         )
@@ -705,6 +833,12 @@ def run(args, cfg):
             if not probe_binary and not args.dry_run:
                 raise Error("E_FFMPEG", "Source memerlukan ffprobe. Atur TKDL_FFPROBE_PATH.")
             args.reference_profile = fidelity.reference(args, cfg, probe_binary)
+        if getattr(args, "compare", False):
+            from .comparison import build
+
+            return build(
+                db, url, chain((first,), metas), cfg, args, folder, probe_binary, checked, failures
+            )
         if args.photo_selection is not None:
             metas = iter(())
         if args.format != "photo" and args.duplicate == "reuse" and not args.dry_run:
@@ -712,6 +846,20 @@ def run(args, cfg):
                 existing = duplicates.find(db, first, cfg, args)
                 if existing:
                     result = duplicates.reused_result(existing, args, "previous_verified", url)
+                    if args.format == "mp4":
+                        enabled = (
+                            cfg.resume_enabled
+                            if getattr(args, "resume", None) is None
+                            else args.resume
+                        )
+                        result.update(
+                            selection_mode="automatic",
+                            selected_candidate_id=None,
+                            recommended_candidate_id=None,
+                            transfer=resume.summary(enabled),
+                        )
+                        result.setdefault("frame_integrity", {"status": "not_run"})
+                        result.setdefault("av_sync", {"status": "not_run"})
                     result["warnings"].extend(
                         f"INCOMPLETE_ALBUM: Album terputus tersimpan di {path}."
                         for path in incomplete
@@ -742,6 +890,15 @@ def run(args, cfg):
             )
         result.setdefault("providers_checked", list(checked))
         if args.dry_run:
+            if args.format == "mp4":
+                result.update(
+                    audit_requested=getattr(args, "audit", False),
+                    resume_enabled=cfg.resume_enabled
+                    if getattr(args, "resume", None) is None
+                    else args.resume,
+                    frame_integrity={"status": "not_run"},
+                    av_sync={"status": "not_run"},
+                )
             result["previous_downloads_count"] = db.execute(
                 "SELECT count(*) FROM history_entries WHERE media_id=?", (media_id,)
             ).fetchone()[0]

@@ -18,6 +18,14 @@ SEARCH_MAX = 200
 MAX_ID = 2**63 - 1
 # Only public download result fields belong in the persistent snapshot.
 RESULT_FIELDS = {
+    "frame_integrity",
+    "av_sync",
+    "timeline",
+    "selection_mode",
+    "selected_candidate_id",
+    "recommended_candidate_id",
+    "aliases",
+    "transfer",
     "fidelity",
     "integrity_status",
     "original_status",
@@ -165,6 +173,10 @@ def record_from_row(db, row):
     entry["legacy"] = bool(entry["legacy"])
     entry["options"] = json_object(entry.pop("options_json"))
     entry["result"] = json_object(entry.pop("result_json"))
+    if entry["output_format"] == "mp4" and entry["result"]:
+        entry["result"].setdefault("frame_integrity", {"status": "not_run"})
+        entry["result"].setdefault("av_sync", {"status": "not_run"})
+        entry["result"].setdefault("selection_mode", "unknown")
     entry["created_at"] = datetime.fromtimestamp(entry["created_at"], timezone.utc).isoformat()
     entry["files"] = get_members(db, entry["id"])
     entry["photo_output"] = (entry["options"] or {}).get("photo_output")

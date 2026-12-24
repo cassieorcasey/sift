@@ -48,6 +48,16 @@ def matches_request(entry, meta, cfg, args, *, legacy=False):
             ext = Path(entry["output_path"]).suffix.lower().lstrip(".")
             if ext not in ("jpg", "png", "webp"):
                 return False
+    if (
+        getattr(args, "audit", False)
+        and not (
+            (entry.get("result") or {}).get("frame_integrity", {}).get("method")
+            == "decoded-framehash-v1"
+            and (entry.get("result") or {}).get("frame_integrity", {}).get("status") == "complete"
+        )
+        and not getattr(args, "verified_candidate", False)
+    ):
+        return False
     if args.quality == "source":
         snapshot = entry.get("result") or {}
         proof = snapshot.get("fidelity") or {}
@@ -191,8 +201,14 @@ def publication_lock(media_id, folder):
     key = hashlib.sha256(f"{media_id}\0{folder_key}".encode("utf-8")).hexdigest()
     directory = cache.database_dir() / "locks"
     directory.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + LOCK_TIMEOUT
-    with (directory / f"{key}.lock").open("a+b") as stream:
+    with file_lock(directory / f"{key}.lock"):
+        yield
+
+
+@contextmanager
+def file_lock(path, timeout=None):
+    deadline = time.monotonic() + (LOCK_TIMEOUT if timeout is None else timeout)
+    with path.open("a+b") as stream:
         if stream.tell() == 0:
             stream.write(b"\0")
             stream.flush()

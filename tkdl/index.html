@@ -110,6 +110,8 @@ summary{cursor:pointer;font-weight:600}details{margin-block:10px;overflow-wrap:a
 <legend>Video</legend>
 <label class="control">Kualitas <select name="quality"><option value="standard">Standard</option><option value="hd">HD</option><option value="best">Best</option><option value="source">Source Fidelity</option></select></label>
 <label class="check"><input type="checkbox" name="watermark"> Dengan watermark</label>
+<label class="check"><input type="checkbox" name="audit"> Periksa frame mendalam</label>
+<label class="control">Resume <select name="resume"><option value="">Konfigurasi</option><option value="true">Aktif</option><option value="false">Nonaktif</option></select></label>
 <small id="best-note" hidden>Best memeriksa beberapa sumber dan dapat memerlukan lebih banyak waktu.</small>
 </fieldset>
 <fieldset id="photo-options">
@@ -130,10 +132,12 @@ summary{cursor:pointer;font-weight:600}details{margin-block:10px;overflow-wrap:a
 <label class="control">Duplikat <select name="duplicate"><option value="auto">Auto (identik)</option><option value="reuse">Reuse (hasil lama)</option><option value="keep">Keep (file baru)</option></select></label>
 <div class="actions">
 <button id="preview-button" type="button" class="secondary">Pratinjau</button>
+<button id="compare-button" type="button" class="secondary">Bandingkan kualitas</button>
 <button id="download-button" type="submit">Unduh ↓</button>
 </div>
 </div>
 </form>
+<section id="comparison-panel" class="panel" aria-live="polite" hidden></section>
 <section id="preview-panel" class="panel" aria-live="polite" hidden></section>
 <p>Gunakan hanya untuk konten milikmu atau yang diizinkan kreatornya.</p>
 <h2>Hasil sesi ini</h2>
@@ -159,6 +163,8 @@ const list=document.querySelector('#session-list');
 const previewPanel=document.querySelector('#preview-panel');
 const previewButton=document.querySelector('#preview-button');
 const downloadButton=document.querySelector('#download-button');
+const compareButton=document.querySelector('#compare-button'), comparisonPanel=document.querySelector('#comparison-panel');
+let comparisonState=null,comparisonBusy=false,comparisonKey=null;
 const historyPage=document.querySelector('#history-page');
 const historyForm=document.querySelector('#history-form');
 const historyList=document.querySelector('#history-list');
@@ -194,7 +200,8 @@ function sourceKey(){
 function options(){
   const selected=field('format').value;
   const data={url:field('url').value.trim(),format:selected,duplicate:field('duplicate').value};
-  if(['auto','mp4'].includes(selected))Object.assign(data,{quality:field('quality').value,watermark:field('watermark').checked});
+  if(['auto','mp4'].includes(selected))Object.assign(data,{quality:field('quality').value,watermark:field('watermark').checked,audit:field('audit').checked});
+  if(['auto','mp4'].includes(selected)&&field('resume').value)data.resume=field('resume').value==='true';
   if(['auto','photo'].includes(selected)){
     if(field('photo_output').value)data.photo_output=field('photo_output').value;
     data.with_audio=field('with_audio').checked;
@@ -212,7 +219,7 @@ function previewPayload(){
 function selectionPayload(g=galleryState){
   if(!g||g.source!==sourceKey()||!g.selected.size)return null;
   const payload=options();
-  delete payload.quality;delete payload.watermark;
+  delete payload.quality;delete payload.watermark;delete payload.audit;delete payload.resume;
   Object.assign(payload,{url:g.result.canonical_url,format:'photo',gallery_id:g.result.gallery_id,
     photos:[...g.selected].sort((a,b)=>a-b),photo_output:field('photo_output').value,with_audio:field('with_audio').checked});
   return payload;
@@ -232,6 +239,7 @@ function updateButtons(){
   downloadButton.textContent=galleryState?'Unduh ('+galleryState.selected.size+' foto)':'Unduh ↓';
   downloadButton.disabled=active>=2||!!galleryState&&!galleryState.selected.size;
   previewButton.disabled=active>=2;
+  compareButton.disabled=comparisonBusy||active>=2||!!galleryState||!['auto','mp4'].includes(field('format').value)||!!comparisonState;
   if(galleryState?.gridDownload)galleryState.gridDownload.disabled=downloadButton.disabled;
 }
 function busy(delta){
@@ -254,6 +262,9 @@ function clearGallery(message){
   if(message){previewPanel.hidden=false;previewPanel.replaceChildren(node('small',message,'warning'))}
 }
 function invalidatePreview(event){
+  if(comparisonState&&!comparisonBusy&&comparisonKey!==JSON.stringify(comparisonPayload())){
+    cancelComparison();
+  }
   if(event?.target===field('photo_output'))outputExplicit=!!field('photo_output').value;
   if(galleryState&&galleryState.source===sourceKey()){
     syncGallery(galleryState);return;
@@ -507,6 +518,77 @@ function qualityText(result){
   }
   return details;
 }
+function auditPanel(box,result){
+  const parts=[];
+  if(result.selection_mode==='manual')parts.push('Pilihan manual '+result.selected_candidate_id);
+  if(result.frame_integrity)parts.push('Frame audit: '+result.frame_integrity.status);
+  if(result.av_sync)parts.push('AV timing: '+result.av_sync.status);
+  if(result.transfer)parts.push('Jaringan '+size(result.transfer.network_bytes)+' · Resume '+size(result.transfer.bytes_resumed));
+  if(!parts.length)return;
+  const panel=node('details');panel.append(node('summary',parts.join(' · ')));
+  const frame=result.frame_integrity||{}, sync=result.av_sync||{};
+  if(frame.frames_checked!=null)panel.append(node('small',frame.frames_checked+' frame · '+frame.identical_consecutive_frames+' identik berurutan · '+frame.potential_freeze_count+' potensi freeze'));
+  for(const a of sync.audio_streams||[])panel.append(node('small','Audio '+a.stream_index+': '+a.status+' · awal '+(a.start_offset_ms??'?')+' ms · akhir '+(a.end_offset_ms??'?')+' ms'));
+  if(result.timeline)panel.append(node('small','Gap timeline '+(result.timeline.gap_count??'?')+' · terbesar '+(result.timeline.max_gap_ms??'?')+' ms'));
+  box.append(panel);
+}
+function comparisonPayload(){
+  const payload={...options(),format:'mp4',quality:'source'};
+  delete payload.photo_output;delete payload.with_audio;
+  return payload;
+}
+async function cancelComparison(){
+  const state=comparisonState;if(!state||comparisonBusy)return;
+  comparisonBusy=true;
+  try{await post('/compare/cancel',{comparison_id:state.comparison_id});comparisonState=null;comparisonPanel.hidden=true;}
+  catch(error){
+    if(error.status===404||error.status===409){comparisonState=null;comparisonPanel.hidden=true;}
+    else comparisonPanel.append(node('small',error.message,'warning'));
+  }
+  finally{comparisonBusy=false;updateButtons()}
+}
+async function runComparison(){
+  if(!form.reportValidity()||active>=2||comparisonState)return;
+  const payload=comparisonPayload();comparisonKey=JSON.stringify(payload);
+  comparisonBusy=true;
+  comparisonPanel.hidden=false;comparisonPanel.replaceChildren(node('strong','Memeriksa kandidat Source…'),node('small','Kualitas aktual diperiksa setelah beberapa sumber ditransfer.'));busy(1);
+  try{
+    const report=await post('/compare',payload);comparisonState=report;
+    if(comparisonKey!==JSON.stringify(comparisonPayload())){
+      comparisonBusy=false;await cancelComparison();return;
+    }
+    comparisonPanel.replaceChildren(node('h2','Bandingkan kandidat aktual'),node('small','Postingan '+report.video_id+' · Sesi berlaku '+Math.round(report.expires_in/60)+' menit'));
+    if(report.recommendation_reason)comparisonPanel.append(node('small',report.recommendation_reason));
+    const choices=node('div');comparisonPanel.append(choices);
+    let chosen=report.recommended_id;
+    const publishButton=action('Unduh sumber terpilih',async()=>{
+      if(comparisonBusy)return;comparisonBusy=true;publishButton.disabled=true;cancelButton.disabled=true;busy(1);
+      try{
+        const result=await post('/compare/select',{comparison_id:report.comparison_id,candidate_id:chosen});
+        comparisonState=null;comparisonPanel.replaceChildren(node('strong','Tersimpan · '+(result.title||result.video_id)),node('small',result.path,'path'));
+        auditPanel(comparisonPanel,result);fidelityPanel(comparisonPanel,result);refreshCount();
+      }catch(error){comparisonPanel.append(node('small',error.message,'warning'));publishButton.disabled=false;cancelButton.disabled=false;}
+      finally{comparisonBusy=false;busy(-1)}
+    });
+    const cancelButton=action('Batalkan',cancelComparison);
+    for(const c of report.candidates){
+      const card=node('div',undefined,'row'), body=node('div');
+      card.append(body);choices.append(card);
+      const label=node('label',undefined,'check'), input=node('input');input.type='radio';input.name='candidate';input.disabled=!c.selectable;input.checked=c.candidate_id===chosen;input.onchange=()=>{chosen=c.candidate_id;publishButton.disabled=false};
+      label.append(input,node('strong',c.provider+' · '+c.variant+(c.candidate_id===report.recommended_id?' · Rekomendasi':'')));
+      body.append(label,node('small',[c.width?c.width+'×'+c.height:null,c.fps?c.fps.toFixed(3)+' FPS':null,c.cadence,c.codec,c.bitrate_bps?(c.bitrate_bps/1e6).toFixed(2)+' Mbps':null,c.bytes?size(c.bytes):null,c.error].filter(Boolean).join(' · ')));
+      if(c.duration_s!=null)body.append(node('small',c.duration_s.toFixed(2)+' detik · Scan '+c.fidelity_scan_status+' · '+c.audio_stream_count+' audio'));
+      for(const a of c.audio_streams||[])body.append(node('small',[a.codec,a.channel_layout,a.sample_rate_hz?a.sample_rate_hz/1000+' kHz':''].filter(Boolean).join(' · ')));
+      if(c.aliases?.length>1)body.append(node('small','Alias '+c.aliases.map(a=>a.provider+' / '+a.variant).join(', ')));
+      if(c.original_status&&c.original_status!=='not_checked')body.append(node('small',c.original_status));
+      auditPanel(body,c);
+    }
+    for(const warning of report.warnings||[])comparisonPanel.append(node('small',warning,'warning'));
+    const controls=node('div',undefined,'actions');controls.append(publishButton,cancelButton);comparisonPanel.append(controls);
+  }catch(error){comparisonPanel.replaceChildren(node('strong','Comparison gagal'),node('small',error.message,'warning'),action('Coba lagi',runComparison));}
+  finally{comparisonBusy=false;busy(-1)}
+}
+compareButton.onclick=runComparison;
 function fidelityPanel(box,result){
   const f=result.fidelity;
   if(!f)return;
@@ -539,7 +621,7 @@ async function submitDownload(payload){
     info.textContent=details.filter(Boolean).join(' · ');
     box.append(node('small',result.path,'path'));
     for(const warning of result.warnings||[])box.append(node('small',warning,'warning'));
-    fidelityPanel(box,result);
+    fidelityPanel(box,result);auditPanel(box,result);
     if(reused)box.append(action('Unduh ulang',()=>{
       if(!payload.gallery_id||galleryState?.result.gallery_id===payload.gallery_id)submitDownload({...payload,duplicate:'keep'});
       else restoreDownload(payload,result);
@@ -563,7 +645,7 @@ async function submitDownload(payload){
     }
     if(!historyPage.hidden)loadHistory();else refreshCount();
   }catch(error){
-    title.textContent='Unduhan gagal';title.className='bad';info.textContent=error.message;
+    title.textContent='Unduhan gagal';title.className='bad';info.textContent=error.message;box.append(action('Coba lagi',()=>submitDownload(payload)));
     if(error.code==='E_GALLERY_STALE'&&galleryState?.result.gallery_id===payload.gallery_id)expireGallery(galleryState,error.message);
   }
   finally{busy(-1)}
@@ -666,7 +748,7 @@ async function openDetail(entryId,verify){
       members.append(node('li',file.name+' · '+file.role+' · '+size(file.bytes)+(checked?' · '+(statuses[checked.status]||checked.status):'')));
     }
     historyDetail.append(members);
-    fidelityPanel(historyDetail,snapshot);
+    fidelityPanel(historyDetail,snapshot);auditPanel(historyDetail,snapshot);
     if(result.verification)historyDetail.append(node('small','SHA-256 · '+(statuses[result.verification.status]||result.verification.status)));
     for(const warning of snapshot.warnings||[])historyDetail.append(node('small',warning,'warning'));
     historyDetail.append(action('Verifikasi file',()=>openDetail(entryId,true)),action('Salin path',()=>copyPath(entry.output_path)));

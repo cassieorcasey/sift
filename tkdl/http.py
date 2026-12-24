@@ -1,3 +1,4 @@
+import hashlib
 import ipaddress
 import socket
 import threading
@@ -132,11 +133,12 @@ class MediaAdapter(HTTPAdapter):
 
 
 class MediaResponse:
-    def __init__(self, response, timeout):
+    def __init__(self, response, timeout, effective_url=None):
         self.response = response
         self.status_code = response.status_code
         self.headers = response.headers
         self.timeout = timeout
+        self.effective_url_sha256 = url_digest(effective_url) if effective_url else None
 
     def iter_content(self, chunk_size):
         if self.headers.get("Content-Encoding", "identity").lower() != "identity":
@@ -159,10 +161,37 @@ class MediaResponse:
             raise ProviderError("E_IO", "Transfer CDN terputus. Coba lagi nanti.") from e
 
 
+def url_digest(url):
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
 @contextmanager
-def media_request(url, timeout, *, stream=True):
+def media_request(
+    url,
+    timeout,
+    *,
+    stream=True,
+    range_start: int | None = None,
+    if_range: str | None = None,
+    effective_url_sha256: str | None = None,
+):
+    if range_start is not None and (
+        type(range_start) is not int
+        or range_start <= 0
+        or not isinstance(if_range, str)
+        or not if_range.startswith('"')
+        or not if_range.endswith('"')
+        or "\r" in if_range
+        or "\n" in if_range
+        or not isinstance(effective_url_sha256, str)
+        or len(effective_url_sha256) != 64
+    ):
+        raise ProviderError("E_IO", "Parameter Range internal tidak valid.")
     for _ in range(6):
         hostname, addresses = validate_media_target(url)
+        headers = {"Host": urlsplit(url).netloc}
+        if range_start is not None and url_digest(url) == effective_url_sha256:
+            headers.update(Range=f"bytes={range_start}-", **{"If-Range": if_range})
         # A proxy or second DNS lookup could bypass the validated address.
         with requests.Session() as session:
             session.trust_env = False
@@ -173,10 +202,10 @@ def media_request(url, timeout, *, stream=True):
                 stream=stream,
                 allow_redirects=False,
                 session=session,
-                headers={"Host": urlsplit(url).netloc},
+                headers=headers,
             ) as response:
                 if not response.is_redirect:
-                    yield MediaResponse(response, timeout)
+                    yield MediaResponse(response, timeout, url)
                     return
                 url = urljoin(url, response.headers["Location"])
     raise ProviderError("E_IO", "Terlalu banyak pengalihan CDN.")

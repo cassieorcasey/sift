@@ -167,6 +167,19 @@ def rank(profile, ref):
     )
 
 
+def preferred(score, best, ref):
+    if best is None:
+        return True
+    if ref:
+        return score > best
+    return score[:-2] > best[:-2] or (
+        score[:-2] == best[:-2]
+        and all(score[-2])
+        and score[-2] == best[-2]
+        and score[-1] > best[-1]
+    )
+
+
 class Search:
     def __init__(self, ref):
         self.ref = ref
@@ -181,6 +194,7 @@ class Search:
         if digest not in self.profiles:
             self.profiles[digest] = inspect(binary, path, cfg) | dict(sha256=digest)
         p = self.profiles[digest]
+        self.current_profile = p
         v = p["video"]
         measured = VideoQuality(
             v["width"], v["height"], v["observed_fps"], v["bitrate_bps"], v["codec"]
@@ -202,17 +216,7 @@ class Search:
         self.rows.append(row)
         score = rank(p, self.ref)
         self.scores.append(score)
-        better = self.best is None
-        if self.best is not None:
-            if self.ref:
-                better = score > self.best
-            else:
-                better = score[:-2] > self.best[:-2] or (
-                    score[:-2] == self.best[:-2]
-                    and all(score[-2])
-                    and score[-2] == self.best[-2]
-                    and score[-1] > self.best[-1]
-                )
+        better = preferred(score, self.best, self.ref)
         if better:
             self.best, self.selected, self.profile = score, row, p
         return measured, better

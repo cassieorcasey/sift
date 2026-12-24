@@ -33,6 +33,32 @@ class Parser(argparse.ArgumentParser):
             getattr(options, key)
             for key in ("hd", "require_original", "wm", "with_audio", "no_cache", "save_meta")
         )
+        options.publication_explicit = any(
+            getattr(options, key) is not None
+            for key in (
+                "format",
+                "quality",
+                "reference",
+                "photo_output",
+                "photo_selection",
+                "name",
+                "provider",
+                "duplicate",
+                "resume",
+            )
+        ) or any(
+            getattr(options, key)
+            for key in (
+                "hd",
+                "require_original",
+                "wm",
+                "with_audio",
+                "no_cache",
+                "save_meta",
+                "audit",
+            )
+        )
+        options.download_explicit |= options.publication_explicit
         options.format = options.format or "auto"
         options.provider = options.provider or "auto"
         options.duplicate = options.duplicate or "auto"
@@ -69,6 +95,14 @@ def parser():
     operations.add_argument("--dry-run", action="store_true", help="Periksa tanpa menulis file")
     operations.add_argument("--history", action="store_true", help="Tampilkan riwayat unduhan")
     operations.add_argument("--preview", action="store_true", help="Tampilkan metadata postingan")
+    operations.add_argument("--compare", action="store_true", help="Bandingkan kandidat Source")
+    operations.add_argument("--choose", metavar="COMPARISON_ID", help="Publikasikan pilihan")
+    operations.add_argument("--cancel-comparison", metavar="COMPARISON_ID", help="Batalkan sesi")
+    p.add_argument("--candidate", help="ID kandidat untuk --choose")
+    p.add_argument("--audit", action="store_true", help="Audit frame mendalam MP4")
+    resume_group = p.add_mutually_exclusive_group()
+    resume_group.add_argument("--resume", dest="resume", action="store_true", default=None)
+    resume_group.add_argument("--no-resume", dest="resume", action="store_false")
     operations.add_argument("--web", action="store_true", help="Jalankan antarmuka lokal")
     p.add_argument("--history-id", type=int, help="Detail ID riwayat")
     p.add_argument("--search", help="Cari judul, kreator, ID atau nama file")
@@ -84,6 +118,24 @@ def validate_operation(args):
     list_options = any(
         getattr(args, key) is not None for key in ("search", "history_format", "limit", "offset")
     )
+    if args.choose or args.cancel_comparison:
+        from .comparison import CANDIDATE_ID, SESSION_ID
+
+        if not SESSION_ID.fullmatch(args.choose or args.cancel_comparison) or (
+            args.choose and (not args.candidate or not CANDIDATE_ID.fullmatch(args.candidate))
+        ):
+            raise Error("E_INPUT", "ID sesi atau kandidat tidak valid.")
+        if args.url or args.publication_explicit or bool(args.candidate) != bool(args.choose):
+            raise Error("E_INPUT", "Pilih sesi dengan ID kandidat dan root output saja.")
+    elif args.candidate:
+        raise Error("E_INPUT", "--candidate memerlukan --choose.")
+    if args.compare and (
+        args.quality not in (None, "source")
+        or args.hd
+        or args.format not in ("auto", "mp4")
+        or args.photo_selection is not None
+    ):
+        raise Error("E_INPUT", "Comparison hanya menerima MP4 Source.")
     if args.web and (args.reference is not None or args.require_original):
         raise Error("E_INPUT", "Referensi hanya tersedia lewat CLI.")
     if args.history:
@@ -107,6 +159,10 @@ def execute(args):
                 return history.list_entries(
                     db, args.search, args.history_format, args.limit, args.offset
                 ), 0
+        if args.choose or args.cancel_comparison:
+            from .comparison import operate
+
+            return operate(load(args), args.choose or args.cancel_comparison, args.candidate), 0
         if not args.url:
             raise Error("E_INPUT", "Masukkan URL postingan TikTok.")
         if args.preview:
@@ -125,6 +181,10 @@ def execute(args):
             result["path"] = str(e.path)
         if hasattr(e, "photo_total"):
             result["photo_total"] = e.photo_total
+        if hasattr(e, "warnings"):
+            result["warnings"] = e.warnings
+        if hasattr(e, "transfer"):
+            result["transfer"] = e.transfer
         return result, e.status
     except (OSError, sqlite3.Error) as e:
         return dict(error="E_IO", message=f"Periksa folder, izin dan ruang disk ({e})."), 4

@@ -21,6 +21,16 @@ class Config:
     probe_timeout: int = 15
     fidelity_scan_timeout: int = 180
     fidelity_max_frames: int = 500_000
+    comparison_ttl_seconds: int = 1800
+    comparison_max_candidates: int = 8
+    comparison_max_bytes: int = 2_000_000_000
+    comparison_root_quota_bytes: int = 4_000_000_000
+    resume_enabled: bool = True
+    resume_ttl_seconds: int = 86400
+    resume_max_attempts: int = 2
+    resume_quota_bytes: int = 1_000_000_000
+    audit_timeout: int = 180
+    audit_max_frames: int = 500_000
 
 
 def load(args):
@@ -62,6 +72,30 @@ def load(args):
         ]
         if min(limits) <= 0:
             raise ValueError("batas foto atau timeout ffprobe")
+        extra = {}
+        for key in (
+            "comparison_ttl_seconds",
+            "comparison_max_candidates",
+            "comparison_max_bytes",
+            "comparison_root_quota_bytes",
+            "resume_ttl_seconds",
+            "resume_max_attempts",
+            "resume_quota_bytes",
+            "audit_timeout",
+            "audit_max_frames",
+        ):
+            value = int(str(get(key)))
+            if not 0 <= value <= 2**63 - 1 or (not value and key != "resume_max_attempts"):
+                raise ValueError(key)
+            if key == "comparison_max_candidates" and value > 99:
+                raise ValueError(key)
+            if key == "resume_max_attempts" and value > 20:
+                raise ValueError(key)
+            extra[key] = value
+        raw = str(get("resume_enabled")).lower()
+        if raw not in ("true", "false", "1", "0"):
+            raise ValueError("resume_enabled")
+        extra["resume_enabled"] = raw in ("true", "1")
         return Config(
             Path(output).expanduser(),
             name,
@@ -70,6 +104,7 @@ def load(args):
             os.path.expanduser(get("ffmpeg_path")),
             os.path.expanduser(get("ffprobe_path")),
             *limits,
+            **extra,
         )
     except (ValueError, TypeError, RuntimeError) as e:
         raise Error("E_INPUT", f"Periksa konfigurasi TKDL dan {path} ({e}).") from e

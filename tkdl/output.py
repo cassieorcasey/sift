@@ -36,6 +36,27 @@ def emit(result, json_mode, quiet):
         if result.get("operation") == "preview":
             emit_preview(result)
             return
+        if result.get("operation") == "compare":
+            print("Comparison", result["comparison_id"], "·", result["expires_in"], "detik")
+            for c in result["candidates"]:
+                print(
+                    c.get("candidate_id", "-"),
+                    c["provider"],
+                    c["variant"],
+                    c["status"],
+                    c.get("width", "?"),
+                    "x",
+                    c.get("height", "?"),
+                    c.get("fps", "?"),
+                    c.get("av_sync_status", ""),
+                    c.get("frame_integrity_status", ""),
+                    "· Rekomendasi" if c.get("candidate_id") == result["recommended_id"] else "",
+                )
+            print("sift --choose", result["comparison_id"], "--candidate", result["recommended_id"])
+            return
+        if result.get("operation") == "cancel_comparison":
+            print("Sesi dibatalkan:", result["comparison_id"])
+            return
         print(result["canonical_url"], result["video_id"], result["provider"], result["variant"])
         print(
             "Rencana"
@@ -93,8 +114,17 @@ def emit(result, json_mode, quiet):
                 print("  Indeks", ", ".join(map(str, result["selected_photos"])))
             if result.get("extension_pending"):
                 print("  Ekstensi gambar ditentukan setelah transfer.")
+        emit_audit(result)
         for warning in result.get("warnings", []):
             print(warning, file=sys.stderr)
+
+
+def emit_audit(result):
+    if result.get("selection_mode"):
+        print("Pilihan", result["selection_mode"], result.get("selected_candidate_id") or "")
+    for key in ("timeline", "frame_integrity", "av_sync", "transfer"):
+        if result.get(key):
+            print(key, json.dumps(result[key], ensure_ascii=False))
 
 
 def emit_history(result):
@@ -129,6 +159,7 @@ def emit_history(result):
                     snapshot["original_status"],
                     json.dumps(snapshot["fidelity"]),
                 )
+            emit_audit(snapshot)
             if snapshot.get("quality"):
                 print("  Kualitas", json.dumps(snapshot["quality"], ensure_ascii=False))
             for member in entry["files"]:

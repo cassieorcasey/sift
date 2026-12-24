@@ -253,6 +253,15 @@ def run(args, cfg, *, thumbnail=False, gallery_registry=None):
             "thumbnail": None,
             "warnings": [],
         }
+        if args.format == "mp4":
+            result.update(
+                audit_requested=getattr(args, "audit", False),
+                resume_enabled=cfg.resume_enabled
+                if getattr(args, "resume", None) is None
+                else args.resume,
+                frame_integrity={"status": "not_run"},
+                av_sync={"status": "not_run"},
+            )
         if args.quality == "source":
             result.update(fidelity.pending(args))
         if single:

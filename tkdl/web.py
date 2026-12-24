@@ -45,6 +45,8 @@ def media_options(data, default, *, preview=False):
             "save_meta",
             "photos",
             "gallery_id",
+            "audit",
+            "resume",
         }
         if (
             data.keys() - allowed
@@ -55,10 +57,12 @@ def media_options(data, default, *, preview=False):
             or ("name" in data and data["name"] not in ("id", "title"))
             or any(
                 key in data and type(data[key]) is not bool
-                for key in ("watermark", "with_audio", "save_meta")
+                for key in ("watermark", "with_audio", "save_meta", "audit", "resume")
             )
         ):
             raise ValueError
+    if any(key in data and type(data[key]) is not bool for key in ("audit", "resume")):
+        raise ValueError
     if data.get("duplicate", "auto") not in POLICIES:
         raise ValueError
     args = Namespace(**vars(default))
@@ -69,6 +73,8 @@ def media_options(data, default, *, preview=False):
     args.thumbnail = preview
     if preview:
         args.dry_run = False
+    args.audit = data.get("audit", False)
+    args.resume = data.get("resume")
     args.duplicate = data.get("duplicate", "auto")
     args.photo_selection = None
     args.gallery_snapshot = None
@@ -107,11 +113,15 @@ def valid_gallery_id(value):
 
 def error_response(error):
     result = {"error": error.code, "message": str(error)}
+    if hasattr(error, "path"):
+        result["path"] = str(error.path)
     if hasattr(error, "photo_total"):
         result["photo_total"] = error.photo_total
     status = {
         "E_GALLERY_STALE": 409,
         "E_HISTORY_NOT_FOUND": 404,
+        "E_COMPARISON_NOT_FOUND": 404,
+        "E_COMPARISON_STALE": 409,
         "E_SELECTION": 422,
         "E_INPUT": 400,
         "E_BUSY": 429,
@@ -163,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path not in (
             "/download",
+            "/compare",
+            "/compare/select",
+            "/compare/cancel",
             "/preview",
             "/gallery/thumbnails",
             "/history",
@@ -176,8 +189,18 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError
-            if self.path in ("/download", "/preview"):
+            if self.path in ("/download", "/preview", "/compare"):
                 args = media_options(data, self.server.options, preview=self.path == "/preview")
+                args.compare = self.path == "/compare"
+                if args.compare and (
+                    "mode" in data
+                    or args.format not in ("auto", "mp4")
+                    or args.quality not in (None, "source")
+                    or args.photo_selection is not None
+                    or args.with_audio
+                    or args.photo_output is not None
+                ):
+                    raise ValueError
                 if self.path == "/preview":
                     args.gallery_registry = self.server.gallery_registry
                 elif args.photo_selection is not None:
@@ -188,6 +211,28 @@ class Handler(BaseHTTPRequestHandler):
                             args.gallery_snapshot.meta, args.photo_selection, load(args).max_photos
                         )
                     ]
+                heavy = True
+            elif self.path in ("/compare/select", "/compare/cancel"):
+                from .comparison import CANDIDATE_ID, SESSION_ID
+
+                expected = (
+                    {"comparison_id", "candidate_id"}
+                    if self.path.endswith("/select")
+                    else {"comparison_id"}
+                )
+                if (
+                    data.keys() != expected
+                    or not isinstance(data["comparison_id"], str)
+                    or not SESSION_ID.fullmatch(data["comparison_id"])
+                    or (
+                        "candidate_id" in data
+                        and (
+                            not isinstance(data["candidate_id"], str)
+                            or not CANDIDATE_ID.fullmatch(data["candidate_id"])
+                        )
+                    )
+                ):
+                    raise ValueError
                 heavy = True
             elif self.path == "/gallery/thumbnails":
                 if (
@@ -229,12 +274,19 @@ class Handler(BaseHTTPRequestHandler):
         if heavy and not self.workers.acquire(False):
             return self.json_reply(429, {"message": "Dua operasi aktif. Coba lagi nanti."})
         try:
-            if self.path in ("/download", "/preview"):
+            if self.path in ("/download", "/preview", "/compare"):
                 result, status = execute(args)
                 http_status = (
-                    409 if result.get("error") == "E_GALLERY_STALE" else 422 if status else 200
+                    error_response(Error(result["error"], result["message"]))[0] if status else 200
                 )
                 return self.json_reply(http_status, result)
+            if self.path in ("/compare/select", "/compare/cancel"):
+                from .comparison import operate
+
+                result = operate(
+                    load(self.server.options), data["comparison_id"], data.get("candidate_id")
+                )
+                return self.json_reply(200, result)
             if self.path == "/gallery/thumbnails":
                 with self.server.gallery_registry.thumbnail_batch(snapshot):
                     result = preview_service.gallery_thumbnails(

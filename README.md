@@ -1,4 +1,4 @@
-# Sift · Basalt 1.4.0 — Source Fidelity Engine
+# Sift · Basalt 1.5.0 — Advanced Media Control
 
 Simpan satu atau beberapa foto pilihan, slideshow, video MP4 atau audio MP3 dari satu postingan TikTok publik. Sift berjalan di komputer sendiri melalui terminal atau formulir lokal, dengan galeri foto, riwayat permanen, pratinjau dan deteksi hasil identik. Nama perintah `sift` dan `tkdl` setara.
 
@@ -87,6 +87,54 @@ Source mengunduh kandidat yang sesuai filter watermark secara berurutan, memerik
 - Lihat `fidelity.video.timing` untuk FPS rasional, cadence CFR/VFR, interval dan fingerprint. Status `partial` dapat muncul bersama Source Verified jika ada sumber gagal atau inspeksi terbatas. Preview dan dry-run hanya merencanakan pemeriksaan.
 - Auto memeriksa ulang sumber sebelum memakai hasil identik. Reuse memvalidasi file dan memakai snapshot kompatibel dengan peringatan `SOURCE_REUSED`. Keep membuat file baru. Sidecar asli tetap menjadi catatan saat file pertama dibuat.
 - Sediakan ruang sementara hingga dua kali batas ukuran per operasi. Source memerlukan FFprobe. Atur `TKDL_FIDELITY_SCAN_TIMEOUT` dalam detik dan `TKDL_FIDELITY_MAX_FRAMES` untuk total frame per kandidat. Lihat [laporan pengujian 1.4.0](docs/validation-1.4.0.md).
+
+### Bandingkan kualitas aktual (Comparison)
+
+```powershell
+sift $url --compare --audit --json
+sift --choose <comparison_id> --candidate <candidate_id> --json
+sift --cancel-comparison <comparison_id>
+sift $url --compare --reference "D:\Video\asli.mp4" --require-original
+```
+
+Gunakan **Bandingkan kualitas** pada web untuk memeriksa dan menyimpan sementara kandidat MP4 dari provider yang didukung. Pilih kandidat melalui radio button dan tekan **Unduh sumber terpilih**. Rekomendasi mengikuti ranking Source; pilihan manual dapat berbeda. Resolusi, FPS, codec, bitrate, ukuran, cadence, audio dan hash diukur dari file yang sudah diterima. URL dan hash identik digabungkan dengan alias provider.
+
+Session memilih opsi penamaan, metadata dan duplikat sejak comparison. Gunakan root output yang sama jika memilih atau membatalkan lewat CLI; tambahkan `-o` bila diperlukan. Pilihan memverifikasi ulang SHA-256 dan mempublikasikan file kandidat yang sama. Retry dengan ID kandidat yang sama mengembalikan receipt selama TTL. Session yang belum dipilih tidak tercatat sebagai unduhan.
+
+### Audit frame dan timing audio-video
+
+Gunakan `--audit` atau centang **Periksa frame mendalam** untuk MP4. Mode Source dan Comparison sudah mengukur timeline serta alignment timestamp stream. Audit mendalam memakai FFmpeg dan FFprobe, membandingkan hash frame decode berurutan dan melaporkan potensi freeze mulai 500 ms dengan minimal tiga frame identik. Adegan statis dapat menghasilkan temuan yang wajar. Hasil memberi status complete atau limited dan memuat jumlah gap pada timeline, status cadence, serta statistik frame. Offset audio 100 ms atau lebih mendapat indikator offset, dan mulai 250 ms mendapat indikator large offset. Pemeriksaan timestamp tidak mengukur sinkronisasi bibir dengan bunyi. File media tetap byte-identik.
+
+```powershell
+sift $url --quality source --audit --save-meta --json
+sift $url --quality best --audit --json
+```
+
+### Resume MP4
+
+Resume aktif secara bawaan. Sift menyimpan checkpoint di `.sift-work` dalam root tujuan jika CDN memberi strong ETag, panjang representasi yang diketahui dan encoding identity. Transfer yang terputus dapat dilanjutkan melalui Range dengan If-Range, prefix SHA-256, validasi target akhir dan Content-Range. Respons yang tidak kompatibel memicu unduhan penuh. Gunakan ulang URL dan opsi yang sama atau tombol Coba lagi di web.
+
+```powershell
+sift $url --resume --json
+sift $url --no-resume --json
+```
+
+Laporan `transfer` memuat byte jaringan, byte dari checkpoint, jumlah percobaan Range dan restart. Resume tidak dijamin oleh seluruh CDN. Quota dan TTL membatasi media sementara; file hasil permanen berada di luar workspace. Jangan mengubah file atau marker internal.
+
+| Konfigurasi | Default |
+| --- | ---: |
+| comparison_ttl_seconds | 1800 |
+| comparison_max_candidates | 8 |
+| comparison_max_bytes | 2000000000 |
+| comparison_root_quota_bytes | 4000000000 |
+| resume_enabled | true |
+| resume_ttl_seconds | 86400 |
+| resume_max_attempts | 2 |
+| resume_quota_bytes | 1000000000 |
+| audit_timeout | 180 |
+| audit_max_frames | 500000 |
+
+Gunakan nama konfigurasi TOML di atas atau awalan environment `TKDL_` dalam huruf besar. Opsi CLI resume mengungguli konfigurasi. Lihat [laporan validasi Basalt 1.5.0](docs/validation-1.5.0.md).
 
 ### Kualitas video
 
